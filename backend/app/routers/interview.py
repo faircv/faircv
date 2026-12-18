@@ -14,11 +14,10 @@ from fastapi.concurrency import run_in_threadpool
 
 from ..agents import registry
 from ..agents.contracts import ChatTurn, InterviewerInput
-from ..agents.orchestrator import explain_error, job_context
+from ..agents.orchestrator import explain_error, finalize_interview, job_context
 from ..db import SessionLocal
 from ..deps import user_from_token
 from ..models import Application, ApplicationStatus, InterviewMessage, InterviewStatus, MessageSender
-from ..services import clock
 
 router = APIRouter(tags=["colloquio"])
 
@@ -54,14 +53,7 @@ async def interview_ws(ws: WebSocket, application_id: uuid.UUID, token: str):
                 raise WebSocketDisconnect() from e
             db.add(InterviewMessage(session_id=session.id, sender=MessageSender.interviewer, content=out.message))
             if out.is_final:
-                session.status = InterviewStatus.completed
-                session.completed_at = clock.now(db)
-                session.evaluation = out.evaluation.model_dump() if out.evaluation else None
-                session.score = out.evaluation.score if out.evaluation else None
-                app.interview_score = session.score
-                if app.screening_score is not None and session.score is not None:
-                    app.final_score = round(0.4 * app.screening_score + 0.6 * session.score)
-                app.status = ApplicationStatus.interview_done
+                finalize_interview(db, app, out.evaluation)
             db.commit()
             db.refresh(session)
             await ws.send_json({"type": "completed" if out.is_final else "question", "content": out.message})

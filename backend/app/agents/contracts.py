@@ -65,7 +65,10 @@ class InterviewEvaluation(BaseModel):
     score: int = Field(ge=0, le=100)
     strengths: list[str]
     weaknesses: list[str]
-    summary: str
+    summary: str = Field(description="Sintesi per il recruiter")
+    candidate_feedback: str = Field(
+        description="Feedback costruttivo e rispettoso per il candidato, in seconda persona: cosa e' andato bene e cosa migliorare"
+    )
 
 
 class InterviewerOutput(BaseModel):

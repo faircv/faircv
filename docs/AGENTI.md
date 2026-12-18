@@ -27,7 +27,8 @@ L'orchestratore (`agents/orchestrator.py`) parte in background dopo l'upload del
 
 ## Interviewer (Santolo)
 - **Input** `InterviewerInput { job, anonymized_cv, history: [{sender, content}], max_questions }`
-- **Output** `InterviewerOutput { message, is_final, evaluation?: {score, strengths, weaknesses, summary} }`
+- **Output** `InterviewerOutput { message, is_final, evaluation?: {score, strengths, weaknesses, summary, candidate_feedback} }`
+- A fine colloquio: punteggio finale = 40% screening + 60% colloquio. Se è sotto il punteggio minimo dell'annuncio il candidato è scartato in automatico e riceve `candidate_feedback`.
 - Una domanda per turno; dopo `max_questions` domande (default 5) chiude con `is_final=true` e la valutazione.
 
 ## Gemini

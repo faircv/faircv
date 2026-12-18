@@ -14,6 +14,7 @@ td, th { text-align: left; padding: .4rem; border-bottom: 1px solid #eee; }
 input, textarea, select, button { font: inherit; padding: .4rem; margin: .2rem 0; }
 .detail { border-top: 1px solid #ddd; margin-top: 1rem; padding-top: .5rem; }
 pre.cv { white-space: pre-wrap; background: #f3f3f3; padding: .5rem; }
-.survey { border-top: 1px dashed #ccc; margin-top: .5rem; }
 .typing { font-style: italic; opacity: .7; }
 .spinner { color: #666; font-size: .9em; }
+.blocked { border-left: 4px solid #b00020; background: #fdecee; }
+.live { background: #eef6ee; padding: .5rem; border-radius: 6px; }

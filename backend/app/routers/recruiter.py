@@ -1,7 +1,7 @@
-"""Vista recruiter: graduatoria anonima, dettaglio anonimo, svelamento identita', esito. Responsabili: Andrea e Giuseppe."""
+"""Vista recruiter: graduatoria anonima, dettaglio anonimo, svelamento automatico dell'identita', esito. Responsabili: Andrea e Giuseppe."""
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,11 +15,10 @@ from ..schemas import (
     OutcomeIn,
     RankingEntry,
     RankingOut,
-    RevealIn,
     RevealOut,
     ScreeningOut,
 )
-from ..services import audit, clock, email
+from ..services import audit, clock, email, live_interview, storage
 from .jobs import own_job
 
 router = APIRouter(prefix="/recruiter", tags=["recruiter"])
@@ -58,16 +57,32 @@ def ranking(job_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depen
         top_m=job.top_m,
         entries=[
             RankingEntry(rank=i + 1, application_id=a.id, pseudonym=a.pseudonym, status=a.status,
-                         screening_score=a.screening_score, interview_score=a.interview_score, final_score=a.final_score)
+                         screening_score=a.screening_score, interview_score=a.interview_score, final_score=a.final_score,
+                         live_interview_at=a.live_interview_at)
             for i, a in enumerate(apps[: job.top_m])
         ],
     )
 
 
+def can_decide(db: Session, app: Application) -> bool:
+    """L'esito si da' dopo il colloquio dal vivo (identita' gia' visibile), o per le candidature delle versioni precedenti."""
+    if app.outcome is not None:
+        return False
+    if app.status in {ApplicationStatus.interview_done, ApplicationStatus.revealed}:
+        return True
+    return app.status == ApplicationStatus.live_interview and live_interview.identity_visible(db, app)
+
+
 @router.get("/applications/{application_id}", response_model=AnonymousApplicationDetail)
 def application_detail(application_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
+    """Dettaglio anonimo. Nome ed e-mail compaiono da soli 1 ora prima del colloquio dal vivo."""
     app = own_app(application_id, db, user)
-    return AnonymousApplicationDetail(
+    identity = None
+    if live_interview.identity_visible(db, app):
+        live_interview.log_auto_reveal_once(db, app)
+        identity = RevealOut(application_id=app.id, full_name=app.candidate.full_name, email=app.candidate.email,
+                             revealed_at=live_interview.identity_visible_from(app) or clock.now(db))
+    out = AnonymousApplicationDetail(
         application_id=app.id,
         pseudonym=app.pseudonym,
         status=app.status,
@@ -75,33 +90,45 @@ def application_detail(application_id: uuid.UUID, db: Session = Depends(get_db),
         screening=ScreeningOut.model_validate(app.screening) if app.screening else None,
         interview_evaluation=app.interview.evaluation if app.interview else None,
         interview_transcript=[InterviewMessageOut.model_validate(m) for m in app.interview.messages] if app.interview else [],
+        live_interview_at=app.live_interview_at,
+        identity_visible_from=live_interview.identity_visible_from(app),
+        identity=identity,
+        can_decide=can_decide(db, app),
     )
-
-
-@router.post("/applications/{application_id}/reveal", response_model=RevealOut)
-def reveal_identity(application_id: uuid.UUID, body: RevealIn, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
-    """Svela nome ed e-mail: consentito solo dopo il colloquio e sempre registrato nel log di audit."""
-    app = own_app(application_id, db, user)
-    if app.status not in {ApplicationStatus.interview_done, ApplicationStatus.revealed}:
-        raise HTTPException(409, "L'identita' si puo' svelare solo dopo il colloquio")
-    now = clock.now(db)
-    app.status = ApplicationStatus.revealed
-    audit.log(db, user.id, "identity_reveal", "application", app.id, {"reason": body.reason, "pseudonym": app.pseudonym})
-    touch(db, app.job)
     db.commit()
-    return RevealOut(application_id=app.id, full_name=app.candidate.full_name, email=app.candidate.email, revealed_at=now)
+    return out
+
+
+@router.get("/applications/{application_id}/cv")
+def original_cv(application_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
+    """CV originale (PDF), disponibile solo da 1 ora prima del colloquio dal vivo."""
+    app = own_app(application_id, db, user)
+    if not live_interview.identity_visible(db, app):
+        raise HTTPException(403, "Il CV originale sara' visibile 1 ora prima del colloquio dal vivo")
+    if not app.cv or app.cv.encrypted_pdf is None:
+        raise HTTPException(404, "CV non piu' disponibile")
+    live_interview.log_auto_reveal_once(db, app)
+    audit.log(db, user.id, "original_cv_download", "application", app.id)
+    db.commit()
+    name = f"CV_{app.candidate.full_name.replace(' ', '_')}.pdf"
+    return Response(storage.decrypt(app.cv.encrypted_pdf), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.post("/applications/{application_id}/outcome", status_code=204)
 def set_outcome(application_id: uuid.UUID, body: OutcomeIn, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
+    """Esito finale dopo il colloquio dal vivo. Il feedback e' obbligatorio solo se l'esito e' negativo."""
     app = own_app(application_id, db, user)
     if app.outcome:
         raise HTTPException(409, "Esito gia' registrato")
-    if app.status not in {ApplicationStatus.interview_done, ApplicationStatus.revealed}:
-        raise HTTPException(409, "L'esito si registra dopo il colloquio")
+    if not can_decide(db, app):
+        raise HTTPException(409, "L'esito si registra dopo il colloquio dal vivo")
+    hired = body.decision == OutcomeDecision.hired
     db.add(Outcome(application_id=app.id, decision=body.decision, feedback_text=body.feedback_text, decided_by=user.id))
-    app.status = ApplicationStatus.hired if body.decision == OutcomeDecision.hired else ApplicationStatus.not_selected
-    email.send(db, app.candidate_id, "final_outcome", f"Esito finale: {app.job.title}", body.feedback_text)
+    app.status = ApplicationStatus.hired if hired else ApplicationStatus.not_selected
+    text = body.feedback_text or ("Congratulazioni! Sei stato selezionato: il recruiter ti contattera' per i prossimi passi."
+                                  if hired else "")
+    email.send(db, app.candidate_id, "final_outcome", f"Esito finale: {app.job.title}", text)
     audit.log(db, user.id, "outcome_set", "application", app.id, {"decision": body.decision.value})
     touch(db, app.job)
     db.commit()

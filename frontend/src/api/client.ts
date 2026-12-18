@@ -1,6 +1,6 @@
 import type {
-  AnonymousApplicationDetail, Application, Clock, Interview, Job, JobIn, Notification, Ranking, RevealOut,
-  SchedulerReport, SurveyIn, TokenOut, User,
+  AnonymousApplicationDetail, Application, BlockedRecruiter, Clock, Interview, Job, JobIn, Notification, Ranking,
+  SchedulerReport, TokenOut, User,
 } from "./types";
 
 const API = "/api/v1";
@@ -38,6 +38,7 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   register: (email: string, password: string, full_name: string, role: "candidate" | "recruiter") =>
     req<TokenOut>("/auth/register", { method: "POST", body: JSON.stringify({ email, password, full_name, role }) }),
+  me: () => req<User>("/auth/me"),
   login: (email: string, password: string) =>
     req<TokenOut>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
 
@@ -54,21 +55,25 @@ export const api = {
   myApplications: () => req<Application[]>("/me/applications"),
   interview: (appId: string) => req<Interview>(`/applications/${appId}/interview`),
   retry: (appId: string) => req<Application>(`/applications/${appId}/retry`, { method: "POST" }),
-  survey: (appId: string, body: SurveyIn) =>
-    req<void>(`/applications/${appId}/survey`, { method: "POST", body: JSON.stringify(body) }),
 
   recruiterJobs: () => req<Job[]>("/recruiter/jobs"),
   ranking: (jobId: string) => req<Ranking>(`/recruiter/jobs/${jobId}/ranking`),
   anonymousDetail: (appId: string) => req<AnonymousApplicationDetail>(`/recruiter/applications/${appId}`),
-  reveal: (appId: string, reason: string) =>
-    req<RevealOut>(`/recruiter/applications/${appId}/reveal`, { method: "POST", body: JSON.stringify({ reason }) }),
-  outcome: (appId: string, decision: "hired" | "not_selected", feedback_text: string) =>
+  // CV originale (PDF): disponibile solo da 1 ora prima del colloquio dal vivo
+  downloadCv: async (appId: string) => {
+    const res = await fetch(`${API}/recruiter/applications/${appId}/cv`, { headers: { Authorization: `Bearer ${getToken()}` } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? `Errore ${res.status}`);
+    window.open(URL.createObjectURL(await res.blob()), "_blank");
+  },
+  outcome: (appId: string, decision: "hired" | "not_selected", feedback_text: string | null) =>
     req<void>(`/recruiter/applications/${appId}/outcome`, { method: "POST", body: JSON.stringify({ decision, feedback_text }) }),
 
   clock: () => req<Clock>("/system/clock"),
   advanceClock: (days: number) => req<Clock>("/system/clock/advance", { method: "POST", body: JSON.stringify({ days }) }),
   runScheduler: () => req<SchedulerReport>("/system/scheduler/run", { method: "POST" }),
   outbox: () => req<Notification[]>("/system/outbox"),
+  blockedRecruiters: () => req<BlockedRecruiter[]>("/system/blocked-recruiters"),
+  unblock: (userId: string) => req<void>(`/system/users/${userId}/unblock`, { method: "POST" }),
 };
 
 export function interviewSocket(appId: string): WebSocket {

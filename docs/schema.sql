@@ -1,5 +1,5 @@
 
-\restrict RPoPrLF4qs8mWoPg1d7fjZMxlx0aEmuEq4bSlUCuOMk4t5vZMBZiFFtBjVujYUl
+\restrict 85Rj4jgTzDjj3fTWfrqeznh1P8K0dAwmKNB3HY6UC1116pcBgE4oYFhz8tnnoiu
 
 CREATE TABLE public.applications (
     id uuid NOT NULL,
@@ -11,6 +11,7 @@ CREATE TABLE public.applications (
     screening_score integer,
     interview_score integer,
     final_score integer,
+    live_interview_at timestamp with time zone,
     error_detail text,
     data_purged_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -36,15 +37,6 @@ CREATE TABLE public.cv_documents (
     anonymization_report json,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     purged_at timestamp with time zone
-);
-
-CREATE TABLE public.feedback_surveys (
-    id uuid NOT NULL,
-    application_id uuid NOT NULL,
-    rating integer NOT NULL,
-    perceived_fairness integer NOT NULL,
-    comment text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE public.interview_messages (
@@ -97,8 +89,8 @@ CREATE TABLE public.outcomes (
     id uuid NOT NULL,
     application_id uuid NOT NULL,
     decision character varying(32) NOT NULL,
-    feedback_text text NOT NULL,
-    decided_by uuid NOT NULL,
+    feedback_text text,
+    decided_by uuid,
     decided_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
@@ -127,6 +119,8 @@ CREATE TABLE public.users (
     password_hash character varying(255) NOT NULL,
     full_name character varying(200) NOT NULL,
     role character varying(32) NOT NULL,
+    blocked_at timestamp with time zone,
+    blocked_reason text,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
@@ -141,12 +135,6 @@ ALTER TABLE ONLY public.cv_documents
 
 ALTER TABLE ONLY public.cv_documents
     ADD CONSTRAINT cv_documents_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.feedback_surveys
-    ADD CONSTRAINT feedback_surveys_application_id_key UNIQUE (application_id);
-
-ALTER TABLE ONLY public.feedback_surveys
-    ADD CONSTRAINT feedback_surveys_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.interview_messages
     ADD CONSTRAINT interview_messages_pkey PRIMARY KEY (id);
@@ -210,9 +198,6 @@ ALTER TABLE ONLY public.audit_logs
 ALTER TABLE ONLY public.cv_documents
     ADD CONSTRAINT cv_documents_application_id_fkey FOREIGN KEY (application_id) REFERENCES public.applications(id);
 
-ALTER TABLE ONLY public.feedback_surveys
-    ADD CONSTRAINT feedback_surveys_application_id_fkey FOREIGN KEY (application_id) REFERENCES public.applications(id);
-
 ALTER TABLE ONLY public.interview_messages
     ADD CONSTRAINT interview_messages_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.interview_sessions(id);
 
@@ -234,5 +219,5 @@ ALTER TABLE ONLY public.outcomes
 ALTER TABLE ONLY public.screening_results
     ADD CONSTRAINT screening_results_application_id_fkey FOREIGN KEY (application_id) REFERENCES public.applications(id);
 
-\unrestrict RPoPrLF4qs8mWoPg1d7fjZMxlx0aEmuEq4bSlUCuOMk4t5vZMBZiFFtBjVujYUl
+\unrestrict 85Rj4jgTzDjj3fTWfrqeznh1P8K0dAwmKNB3HY6UC1116pcBgE4oYFhz8tnnoiu
 

@@ -4,16 +4,20 @@ export type Role = "candidate" | "recruiter" | "admin";
 export type JobStatus = "draft" | "open" | "suspended" | "closed";
 export type ApplicationStatus =
   | "submitted" | "anonymizing" | "screening" | "rejected"
-  | "interview_pending" | "interview_in_progress" | "interview_done"
+  | "interview_pending" | "interview_in_progress" | "interview_done" | "live_interview"
   | "revealed" | "hired" | "not_selected" | "expired" | "error";
 
-export interface User { id: string; email: string; full_name: string; role: Role }
+export interface User {
+  id: string; email: string; full_name: string; role: Role;
+  blocked_at?: string | null; blocked_reason?: string | null; // account recruiter bloccato (anti-ghosting)
+}
 export interface TokenOut { access_token: string; token_type: "bearer"; user: User }
 
 export interface JobIn {
   title: string; description: string; requirements: string[]; nice_to_have: string[];
   location?: string | null; contract_type?: string | null; top_m: number;
   screening_threshold: number; closes_at?: string | null;
+  active_days?: number | null; // per quanti giorni l'annuncio resta attivo
 }
 export interface Job extends JobIn {
   id: string; status: JobStatus; published_at: string | null; created_at: string;
@@ -22,6 +26,7 @@ export interface Job extends JobIn {
 export interface Application {
   id: string; job_id: string; job_title: string; pseudonym: string;
   status: ApplicationStatus; created_at: string; updated_at: string; feedback: string | null;
+  live_interview_at: string | null;
 }
 
 export interface InterviewMessage { sender: "interviewer" | "candidate"; content: string; created_at: string }
@@ -30,6 +35,7 @@ export interface Interview { status: "open" | "completed" | "abandoned"; max_que
 export interface RankingEntry {
   rank: number; application_id: string; pseudonym: string; status: ApplicationStatus;
   screening_score: number | null; interview_score: number | null; final_score: number | null;
+  live_interview_at: string | null;
 }
 export interface Ranking { job_id: string; top_m: number; entries: RankingEntry[] }
 
@@ -41,6 +47,10 @@ export interface AnonymousApplicationDetail {
   application_id: string; pseudonym: string; status: ApplicationStatus; anonymized_cv: string | null;
   screening: Screening | null; interview_evaluation: Record<string, unknown> | null;
   interview_transcript: InterviewMessage[];
+  live_interview_at: string | null;
+  identity_visible_from: string | null; // 1 ora prima del colloquio dal vivo
+  identity: RevealOut | null;
+  can_decide: boolean;
 }
 export interface RevealOut { application_id: string; full_name: string; email: string; revealed_at: string }
 
@@ -52,6 +62,6 @@ export type WsServerMsg =
 export type WsClientMsg = { type: "answer"; content: string };
 
 export interface Clock { now: string; offset_days: number }
-export interface SchedulerReport { suspended_jobs: string[]; expired_applications: string[]; notifications_sent: number }
+export interface SchedulerReport { closed_jobs: string[]; blocked_recruiters: string[]; suspended_jobs: string[]; expired_applications: string[]; notifications_sent: number }
 export interface Notification { id: string; user_id: string; kind: string; subject: string; body: string; sent_at: string }
-export interface SurveyIn { rating: number; perceived_fairness: number; comment?: string | null }
+export interface BlockedRecruiter { id: string; email: string; full_name: string; blocked_at: string; blocked_reason: string | null }

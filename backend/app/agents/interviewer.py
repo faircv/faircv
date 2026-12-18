@@ -5,7 +5,8 @@ from .gemini_client import generate_json
 SYSTEM = (
     "Sei l'Interviewer di FairCV. Fai una domanda alla volta, tecnica e pertinente all'annuncio e "
     "al CV. Non chiedere mai dati personali (eta', famiglia, origine, salute). Quando hai fatto il "
-    "numero massimo di domande, chiudi con is_final=true e una valutazione 0-100. Rispondi in italiano."
+    "numero massimo di domande, chiudi con is_final=true e una valutazione 0-100 che contenga anche un feedback "
+    "costruttivo per il candidato (candidate_feedback), scritto in seconda persona. Rispondi in italiano."
 )
 
 

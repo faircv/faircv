@@ -1,4 +1,4 @@
-"""Vista candidato: candidatura con CV, stato, colloquio, questionario. Responsabili: Felice (UI) e Giuseppe (CV)."""
+"""Vista candidato: candidatura con CV, stato e colloquio. Responsabili: Felice (UI) e Giuseppe (CV)."""
 import secrets
 import uuid
 
@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session
 from ..agents.orchestrator import process_application
 from ..db import get_db
 from ..deps import require_role
-from ..models import Application, ApplicationStatus, CvDocument, FeedbackSurvey, JobPosting, JobStatus, Role, User
-from ..schemas import ApplicationOut, InterviewOut, SurveyIn
+from ..models import Application, ApplicationStatus, CvDocument, JobPosting, JobStatus, Role, User
+from ..schemas import ApplicationOut, InterviewOut
 from ..services import clock, storage
+from ..services.live_interview import _aware
 
 router = APIRouter(tags=["candidature"])
 candidate_only = require_role(Role.candidate)
@@ -27,7 +28,8 @@ def to_out(app: Application) -> ApplicationOut:
     elif app.status.value == "error":
         feedback = app.error_detail
     return ApplicationOut(id=app.id, job_id=app.job_id, job_title=app.job.title, pseudonym=app.pseudonym,
-                          status=app.status, created_at=app.created_at, updated_at=app.updated_at, feedback=feedback)
+                          status=app.status, created_at=app.created_at, updated_at=app.updated_at, feedback=feedback,
+                          live_interview_at=app.live_interview_at)
 
 
 def own_application(application_id: uuid.UUID, db: Session, user: User) -> Application:
@@ -47,8 +49,8 @@ async def apply(
     user: User = Depends(candidate_only),
 ):
     job = db.get(JobPosting, job_id)
-    if not job or job.status != JobStatus.open:
-        raise HTTPException(404, "Annuncio non disponibile")
+    if not job or job.status != JobStatus.open or (job.closes_at and _aware(job.closes_at) <= clock.now(db)):
+        raise HTTPException(404, "Annuncio non disponibile o scaduto")
     if not ai_consent:
         raise HTTPException(422, "Serve il consenso all'informativa sull'uso dell'AI")
     data = await cv.read()
@@ -102,12 +104,3 @@ def retry_application(application_id: uuid.UUID, background: BackgroundTasks, db
     db.refresh(app)
     background.add_task(process_application, app.id)
     return to_out(app)
-
-
-@router.post("/applications/{application_id}/survey", status_code=204)
-def submit_survey(application_id: uuid.UUID, body: SurveyIn, db: Session = Depends(get_db), user: User = Depends(candidate_only)):
-    app = own_application(application_id, db, user)
-    if db.scalar(select(FeedbackSurvey).where(FeedbackSurvey.application_id == app.id)):
-        raise HTTPException(409, "Questionario gia' inviato")
-    db.add(FeedbackSurvey(application_id=app.id, **body.model_dump()))
-    db.commit()

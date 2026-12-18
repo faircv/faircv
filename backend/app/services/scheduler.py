@@ -1,7 +1,9 @@
-"""Regola anti-ghosting dei 30 giorni. Responsabile: Andrea.
+"""Regola anti-ghosting dei 30 giorni e scadenza degli annunci. Responsabile: Andrea.
 
+- Annuncio aperto oltre la data di scadenza scelta dal recruiter -> chiuso.
 - Annuncio aperto senza attivita' del recruiter da GHOSTING_DAYS giorni -> sospeso,
-  i candidati in attesa ricevono una notifica.
+  i candidati in attesa ricevono una notifica e l'ACCOUNT DEL RECRUITER VIENE BLOCCATO
+  (non puo' pubblicare ne' modificare annunci finche' l'admin non lo sblocca).
 - Candidatura che ha finito il colloquio ma non ha un esito da GHOSTING_DAYS giorni -> expired,
   il candidato riceve una notifica.
 
@@ -14,9 +16,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import Application, ApplicationStatus, JobPosting, JobStatus
+from ..models import Application, ApplicationStatus, JobPosting, JobStatus, User
 from ..schemas import SchedulerReport
-from . import clock, email
+from . import audit, clock, email
 
 
 def purge_personal_data(db: Session, app: Application) -> None:
@@ -27,7 +29,7 @@ def purge_personal_data(db: Session, app: Application) -> None:
     app.data_purged_at = clock.now(db)
 
 WAITING = {ApplicationStatus.interview_pending, ApplicationStatus.interview_in_progress,
-           ApplicationStatus.interview_done, ApplicationStatus.revealed}
+           ApplicationStatus.interview_done, ApplicationStatus.live_interview, ApplicationStatus.revealed}
 
 
 def _aware(dt):
@@ -38,13 +40,27 @@ def _aware(dt):
 def run(db: Session) -> SchedulerReport:
     now = clock.now(db)
     limit = now - timedelta(days=get_settings().ghosting_days)
-    suspended, expired, sent = [], [], 0
+    suspended, expired, closed, blocked, sent = [], [], [], [], 0
 
     for job in db.scalars(select(JobPosting).where(JobPosting.status == JobStatus.open)):
+        if job.closes_at and _aware(job.closes_at) <= now:
+            job.status = JobStatus.closed  # scaduta la durata scelta dal recruiter
+            closed.append(job.id)
+            continue
         last = _aware(job.last_recruiter_activity_at or job.published_at or job.created_at)
         if last < limit:
             job.status = JobStatus.suspended
             suspended.append(job.id)
+            recruiter = db.get(User, job.recruiter_id)
+            if recruiter and recruiter.blocked_at is None:
+                recruiter.blocked_at = now
+                recruiter.blocked_reason = (f"nessuna risposta ai candidati di \"{job.title}\" da "
+                                            f"{get_settings().ghosting_days} giorni (regola anti-ghosting)")
+                blocked.append(recruiter.id)
+                audit.log(db, None, "recruiter_blocked", "user", recruiter.id, {"job_id": str(job.id)})
+                email.send(db, recruiter.id, "account_blocked", "Account FairCV bloccato",
+                           f"Il tuo account e' stato bloccato: {recruiter.blocked_reason}.")
+                sent += 1
             for app in job.applications:
                 if app.status in WAITING:
                     email.send(db, app.candidate_id, "job_suspended", f"Annuncio sospeso: {job.title}",
@@ -52,7 +68,7 @@ def run(db: Session) -> SchedulerReport:
                     sent += 1
 
     for app in db.scalars(select(Application).where(Application.status.in_(
-            [ApplicationStatus.interview_done, ApplicationStatus.revealed]))):
+            [ApplicationStatus.interview_done, ApplicationStatus.live_interview, ApplicationStatus.revealed]))):
         if _aware(app.updated_at) < limit and app.outcome is None:
             app.status = ApplicationStatus.expired
             purge_personal_data(db, app)
@@ -62,4 +78,5 @@ def run(db: Session) -> SchedulerReport:
             sent += 1
 
     db.commit()
-    return SchedulerReport(suspended_jobs=suspended, expired_applications=expired, notifications_sent=sent)
+    return SchedulerReport(closed_jobs=closed, blocked_recruiters=blocked, suspended_jobs=suspended,
+                           expired_applications=expired, notifications_sent=sent)

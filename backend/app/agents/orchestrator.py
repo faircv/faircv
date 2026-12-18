@@ -15,13 +15,16 @@ from ..models import (
     Application,
     ApplicationStatus,
     InterviewSession,
+    InterviewStatus,
+    Outcome,
+    OutcomeDecision,
     ScreeningDecision,
     ScreeningResult,
 )
-from ..services import email, pdf, storage
+from ..services import audit, clock, email, live_interview, pdf, storage
 from ..services.scheduler import purge_personal_data
 from . import registry
-from .contracts import AnonymizerInput, JobContext, ScreenerInput
+from .contracts import AnonymizerInput, InterviewEvaluation, JobContext, ScreenerInput
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +41,7 @@ def explain_error(e: Exception) -> str:
     if "api key not valid" in low or "api_key_invalid" in low or "permission_denied" in low:
         why = "Chiave Gemini non valida: controlla GEMINI_API_KEY nel file .env e riavvia il backend."
     elif "resource_exhausted" in low or "429" in low or "quota" in low:
-        why = "Limite di richieste Gemini raggiunto: aspetta un minuto e riprova."
+        why = "Limite di richieste Gemini raggiunto: aspetta un minuto e premi Riprova."
     elif "high demand" in low or "503" in low or "overloaded" in low:
         why = "I server di Gemini sono sovraccarichi (problema temporaneo di Google): aspetta qualche minuto e premi Riprova."
     elif "not_found" in low or ("404" in low and "model" in low):
@@ -97,16 +100,18 @@ def process_application(application_id: uuid.UUID, db: Session | None = None) ->
         t2 = time.perf_counter()
         log.info("Candidatura %s: anonimizzazione %.1fs, screening %.1fs, totale %.1fs", app.id, t1 - t0, t2 - t1, t2 - t0)
 
-        # 3. Esito dello screening
+        # 3. Esito dello screening rispetto al punteggio minimo scelto dal recruiter
+        job = app.job
         if passed:
             app.status = ApplicationStatus.interview_pending
             db.add(InterviewSession(application_id=app.id, max_questions=get_settings().interview_max_questions))
-            email.send(db, app.candidate_id, "interview_invite", f"Colloquio per {app.job.title}",
+            email.send(db, app.candidate_id, "interview_invite", f"Colloquio per {job.title}",
                        "La tua candidatura ha superato lo screening. Accedi a FairCV per il colloquio in chat.")
         else:
+            # Sotto il punteggio minimo: scartato in automatico, feedback dell'AI, dati personali cancellati.
             app.status = ApplicationStatus.rejected
             purge_personal_data(db, app)
-            email.send(db, app.candidate_id, "screening_rejected", f"Esito candidatura: {app.job.title}",
+            email.send(db, app.candidate_id, "screening_rejected", f"Esito candidatura: {job.title}",
                        res.candidate_feedback)
         db.commit()
     except Exception as e:  # noqa: BLE001
@@ -120,3 +125,28 @@ def process_application(application_id: uuid.UUID, db: Session | None = None) ->
     finally:
         if own_session:
             db.close()
+
+
+def finalize_interview(db: Session, app: Application, evaluation: InterviewEvaluation | None) -> None:
+    """Chiude il colloquio AI: calcola il punteggio finale e, se e' sotto il punteggio minimo
+    dell'annuncio, scarta il candidato in automatico con il feedback scritto dall'AI."""
+    session = app.interview
+    session.status = InterviewStatus.completed
+    session.completed_at = clock.now(db)
+    session.evaluation = evaluation.model_dump() if evaluation else None
+    session.score = evaluation.score if evaluation else None
+    app.interview_score = session.score
+    if app.screening_score is not None and session.score is not None:
+        app.final_score = round(0.4 * app.screening_score + 0.6 * session.score)
+
+    if app.final_score is not None and evaluation and app.final_score < app.job.screening_threshold:
+        app.status = ApplicationStatus.not_selected
+        db.add(Outcome(application_id=app.id, decision=OutcomeDecision.not_selected,
+                       feedback_text=evaluation.candidate_feedback, decided_by=None))
+        purge_personal_data(db, app)
+        email.send(db, app.candidate_id, "final_outcome", f"Esito finale: {app.job.title}", evaluation.candidate_feedback)
+        audit.log(db, None, "auto_not_selected", "application", app.id,
+                  {"final_score": app.final_score, "threshold": app.job.screening_threshold})
+    else:
+        # Approvato dall'AI: colloquio dal vivo fissato in automatico.
+        live_interview.schedule(db, app)

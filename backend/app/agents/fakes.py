@@ -30,9 +30,15 @@ class FakeInterviewer:
     def run(self, data: InterviewerInput) -> InterviewerOutput:
         asked = sum(1 for t in data.history if t.sender == "interviewer")
         if asked >= data.max_questions:
+            # Punteggio basso se il candidato risponde "non so", altrimenti 70.
+            answers = " ".join(t.content.lower() for t in data.history if t.sender == "candidate")
+            score = 20 if "non so" in answers else 70
             return InterviewerOutput(
                 message="[FAKE] Grazie, il colloquio e' concluso.",
                 is_final=True,
-                evaluation=InterviewEvaluation(score=70, strengths=["chiarezza"], weaknesses=[], summary="[FAKE] valutazione"),
+                evaluation=InterviewEvaluation(
+                    score=score, strengths=["chiarezza"], weaknesses=[], summary="[FAKE] valutazione",
+                    candidate_feedback="[FAKE] Grazie per il colloquio: approfondisci gli argomenti tecnici richiesti.",
+                ),
             )
         return InterviewerOutput(message=f"[FAKE] Domanda {asked + 1}: raccontami un progetto su {data.job.title}.", is_final=False)

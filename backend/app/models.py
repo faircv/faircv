@@ -8,7 +8,6 @@ Le tabelle seguono i casi d'uso della SRS:
 - screening_results    output JSON validato dello Screener
 - interview_sessions / interview_messages   chat con l'Interviewer
 - outcomes             esito finale e feedback al candidato
-- feedback_surveys     questionario di soddisfazione del candidato
 - audit_logs           svelamento identita' e altre azioni sensibili
 - notifications        e-mail simulate (casella d'uscita finta)
 - system_clock         orologio simulato per mostrare la regola dei 30 giorni nel video
@@ -59,10 +58,11 @@ class ApplicationStatus(str, enum.Enum):
     rejected = "rejected"  # scartato dallo Screener: dati personali cancellati
     interview_pending = "interview_pending"
     interview_in_progress = "interview_in_progress"
-    interview_done = "interview_done"
-    revealed = "revealed"  # il recruiter ha svelato l'identita'
+    interview_done = "interview_done"  # (versioni precedenti) colloquio AI superato, decide il recruiter
+    live_interview = "live_interview"  # colloquio AI superato: colloquio dal vivo fissato in automatico
+    revealed = "revealed"  # (versioni precedenti) identita' svelata a mano dal recruiter
     hired = "hired"
-    not_selected = "not_selected"
+    not_selected = "not_selected"  # scelto dal recruiter o scartato in automatico dopo il colloquio
     expired = "expired"  # nessun esito entro 30 giorni
     error = "error"
 
@@ -85,7 +85,7 @@ class MessageSender(str, enum.Enum):
 
 class OutcomeDecision(str, enum.Enum):
     hired = "hired"
-    not_selected = "not_selected"
+    not_selected = "not_selected"  # scelto dal recruiter o scartato in automatico dopo il colloquio
 
 
 def _uuid() -> Mapped[uuid.UUID]:
@@ -103,6 +103,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(200))
     role: Mapped[Role] = mapped_column(_enum(Role))
+    # Account recruiter bloccato dalla regola anti-ghosting (sbloccabile dall'admin)
+    blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    blocked_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = _created()
 
 
@@ -117,6 +120,8 @@ class JobPosting(Base):
     location: Mapped[str | None] = mapped_column(String(200))
     contract_type: Mapped[str | None] = mapped_column(String(50))
     top_m: Mapped[int] = mapped_column(Integer, default=5)
+    # Punteggio minimo scelto dal recruiter: sotto questa soglia il candidato viene scartato in automatico,
+    # sia dopo lo screening (punteggio dello Screener) sia dopo il colloquio AI (punteggio finale).
     screening_threshold: Mapped[int] = mapped_column(Integer, default=60)
     status: Mapped[JobStatus] = mapped_column(_enum(JobStatus), default=JobStatus.open)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -142,6 +147,7 @@ class Application(Base):
     screening_score: Mapped[int | None] = mapped_column(Integer)
     interview_score: Mapped[int | None] = mapped_column(Integer)
     final_score: Mapped[int | None] = mapped_column(Integer)
+    live_interview_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_detail: Mapped[str | None] = mapped_column(Text)
     data_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
@@ -221,21 +227,11 @@ class Outcome(Base):
     id: Mapped[uuid.UUID] = _uuid()
     application_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("applications.id"), unique=True)
     decision: Mapped[OutcomeDecision] = mapped_column(_enum(OutcomeDecision))
-    feedback_text: Mapped[str] = mapped_column(Text)
-    decided_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    feedback_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # obbligatorio solo se negativo
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)  # NULL = automatico
     decided_at: Mapped[datetime] = _created()
 
     application: Mapped[Application] = relationship(back_populates="outcome")
-
-
-class FeedbackSurvey(Base):
-    __tablename__ = "feedback_surveys"
-    id: Mapped[uuid.UUID] = _uuid()
-    application_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("applications.id"), unique=True)
-    rating: Mapped[int] = mapped_column(Integer)  # 1-5
-    perceived_fairness: Mapped[int] = mapped_column(Integer)  # 1-5
-    comment: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = _created()
 
 
 class AuditLog(Base):

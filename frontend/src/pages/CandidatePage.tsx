@@ -2,12 +2,11 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { Application } from "../api/types";
-import SurveyForm from "../components/SurveyForm";
 
 const LABELS: Record<string, string> = {
   submitted: "Inviata", anonymizing: "Anonimizzazione in corso", screening: "Valutazione in corso",
   rejected: "Non selezionata", interview_pending: "Colloquio da fare", interview_in_progress: "Colloquio in corso",
-  interview_done: "In attesa di esito", revealed: "In attesa di esito", hired: "Selezionato!",
+  interview_done: "In attesa di esito", live_interview: "Colloquio dal vivo fissato", revealed: "In attesa di esito", hired: "Selezionato!",
   not_selected: "Non selezionato", expired: "Scaduta (30 giorni senza esito)", error: "Errore",
 };
 
@@ -29,6 +28,10 @@ export default function CandidatePage() {
           <p>Stato: <b>{LABELS[a.status] ?? a.status}</b> ({a.pseudonym})
             {["submitted", "anonymizing", "screening"].includes(a.status) && <span className="spinner"> ⏳ di solito meno di un minuto</span>}</p>
           {["interview_pending", "interview_in_progress"].includes(a.status) && <Link to={`/colloquio/${a.id}`}>Vai al colloquio</Link>}
+          {a.status === "live_interview" && a.live_interview_at && (
+            <p>📅 Il colloquio dal vivo con il recruiter è fissato per <b>{new Date(a.live_interview_at).toLocaleString("it-IT",
+              { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}</b>.</p>
+          )}
           {a.status === "error" ? (
             <>
               <p className="error" style={{ whiteSpace: "pre-wrap" }}>{a.feedback}</p>
@@ -37,7 +40,6 @@ export default function CandidatePage() {
           ) : (
             a.feedback && <p><b>Feedback:</b> {a.feedback}</p>
           )}
-          {["rejected", "hired", "not_selected", "expired"].includes(a.status) && <SurveyForm appId={a.id} />}
         </div>
       ))}
     </>

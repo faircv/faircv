@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -27,3 +27,12 @@ def init_db() -> None:
     from . import models  # noqa: F401  registra i modelli
 
     Base.metadata.create_all(engine)
+    # create_all non modifica le tabelle gia' esistenti: applico a mano le piccole modifiche allo schema.
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE job_postings DROP COLUMN IF EXISTS live_interview_threshold"))
+            conn.execute(text("ALTER TABLE outcomes ALTER COLUMN decided_by DROP NOT NULL"))
+            conn.execute(text("ALTER TABLE outcomes ALTER COLUMN feedback_text DROP NOT NULL"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMP WITH TIME ZONE"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_reason TEXT"))
+            conn.execute(text("ALTER TABLE applications ADD COLUMN IF NOT EXISTS live_interview_at TIMESTAMP WITH TIME ZONE"))

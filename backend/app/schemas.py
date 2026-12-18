@@ -7,7 +7,7 @@ qui, aggiornate anche quel file e docs/API.md.
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from .models import (
     ApplicationStatus,
@@ -48,6 +48,8 @@ class UserOut(ORM):
     email: EmailStr
     full_name: str
     role: Role
+    blocked_at: datetime | None = None
+    blocked_reason: str | None = None
 
 
 # ---------- Annunci ----------
@@ -59,8 +61,9 @@ class JobIn(BaseModel):
     location: str | None = None
     contract_type: str | None = None
     top_m: int = Field(5, ge=1, le=50)
-    screening_threshold: int = Field(60, ge=0, le=100)
-    closes_at: datetime | None = None
+    screening_threshold: int = Field(60, ge=0, le=100, description="Punteggio minimo: sotto, scarto automatico")
+    active_days: int | None = Field(30, ge=1, le=365, description="Per quanti giorni l'annuncio resta attivo")
+    closes_at: datetime | None = None  # calcolato da active_days
 
 
 class JobUpdate(BaseModel):
@@ -72,6 +75,7 @@ class JobUpdate(BaseModel):
     contract_type: str | None = None
     top_m: int | None = Field(None, ge=1, le=50)
     screening_threshold: int | None = Field(None, ge=0, le=100)
+    active_days: int | None = Field(None, ge=1, le=365, description="Prolunga: attivo per N giorni da oggi")
     closes_at: datetime | None = None
     status: JobStatus | None = None
 
@@ -102,12 +106,7 @@ class ApplicationOut(ORM):
     created_at: datetime
     updated_at: datetime
     feedback: str | None = None  # feedback dello Screener o esito finale
-
-
-class SurveyIn(BaseModel):
-    rating: int = Field(ge=1, le=5)
-    perceived_fairness: int = Field(ge=1, le=5)
-    comment: str | None = Field(None, max_length=2000)
+    live_interview_at: datetime | None = None  # data del colloquio dal vivo, se fissato
 
 
 # ---------- Colloquio ----------
@@ -140,6 +139,7 @@ class RankingEntry(BaseModel):
     screening_score: int | None
     interview_score: int | None
     final_score: int | None
+    live_interview_at: datetime | None = None
 
 
 class RankingOut(BaseModel):
@@ -156,10 +156,10 @@ class AnonymousApplicationDetail(BaseModel):
     screening: ScreeningOut | None
     interview_evaluation: dict | None
     interview_transcript: list[InterviewMessageOut]
-
-
-class RevealIn(BaseModel):
-    reason: str = Field(min_length=5, max_length=500)
+    live_interview_at: datetime | None = None
+    identity_visible_from: datetime | None = None  # 1 ora prima del colloquio dal vivo
+    identity: "RevealOut | None" = None  # nome ed e-mail, solo da identity_visible_from in poi
+    can_decide: bool = False
 
 
 class RevealOut(BaseModel):
@@ -171,7 +171,15 @@ class RevealOut(BaseModel):
 
 class OutcomeIn(BaseModel):
     decision: OutcomeDecision
-    feedback_text: str = Field(min_length=10)
+    feedback_text: str | None = Field(None, description="Obbligatorio solo se l'esito e' negativo")
+
+    @model_validator(mode="after")
+    def _feedback_if_negative(self):
+        text = (self.feedback_text or "").strip()
+        if self.decision == OutcomeDecision.not_selected and len(text) < 10:
+            raise ValueError("Se l'esito e' negativo serve un feedback per il candidato (almeno 10 caratteri)")
+        self.feedback_text = text or None
+        return self
 
 
 # ---------- Sistema / demo ----------
@@ -185,6 +193,8 @@ class ClockAdvanceIn(BaseModel):
 
 
 class SchedulerReport(BaseModel):
+    closed_jobs: list[uuid.UUID] = []
+    blocked_recruiters: list[uuid.UUID] = []
     suspended_jobs: list[uuid.UUID]
     expired_applications: list[uuid.UUID]
     notifications_sent: int
@@ -200,3 +210,12 @@ class NotificationOut(ORM):
 
 
 TokenOut.model_rebuild()
+AnonymousApplicationDetail.model_rebuild()
+
+
+class BlockedRecruiterOut(ORM):
+    id: uuid.UUID
+    email: EmailStr
+    full_name: str
+    blocked_at: datetime
+    blocked_reason: str | None

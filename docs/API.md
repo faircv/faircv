@@ -21,8 +21,16 @@ I tipi TypeScript corrispondenti sono in `frontend/src/api/types.ts`; i modelli 
 |---|---|---|---|
 | GET | `/jobs` | tutti | → `Job[]` (solo aperti) |
 | GET | `/jobs/{job_id}` | tutti | → `Job` |
-| POST | `/jobs` | recruiter | `JobIn {title, description, requirements[], nice_to_have[], location?, contract_type?, top_m, screening_threshold, closes_at?}` → `Job` |
-| PATCH | `/jobs/{job_id}` | recruiter proprietario | campi di `JobIn` + `status` → `Job` |
+| POST | `/jobs` | recruiter | `JobIn {title, description, requirements[], nice_to_have[], location?, contract_type?, top_m, screening_threshold, active_days (giorni di attività, default 30)}` → `Job` |
+| PATCH | `/jobs/{job_id}` | recruiter proprietario | campi di `JobIn` + `status` → `Job` (`active_days` prolunga da oggi) |
+
+Un recruiter con account **bloccato** (regola anti-ghosting) riceve 403 su POST e PATCH degli annunci.
+Gli annunci oltre `closes_at` spariscono dalla lista e lo scheduler li chiude.
+
+Punteggio minimo dell'annuncio (`screening_threshold`, 0–100), scelto dal recruiter:
+- dopo lo screening, se il punteggio dello Screener è sotto il minimo, il candidato è **scartato in automatico** (`rejected`) con il feedback scritto dall'AI;
+- dopo il colloquio AI, se il punteggio finale (40% screening + 60% colloquio) è sotto il minimo, il candidato è **scartato in automatico** (`not_selected`) con il feedback scritto dall'Interviewer; il recruiter non deve fare nulla;
+- altrimenti il sistema **fissa in automatico il colloquio dal vivo** (`live_interview`, campo `live_interview_at`) nel primo slot libero del recruiter: giorni feriali, 9–17 ora italiana, almeno 2 giorni dopo. Nome, e-mail e CV originale diventano visibili al recruiter **1 ora prima** del colloquio; dopo, il recruiter registra l'esito.
 
 ## Candidato
 | Metodo | Percorso | Body → Risposta |
@@ -32,7 +40,6 @@ I tipi TypeScript corrispondenti sono in `frontend/src/api/types.ts`; i modelli 
 | GET | `/applications/{id}` | → `Application {id, job_id, job_title, pseudonym, status, created_at, updated_at, feedback}` (con `status = error`, `feedback` contiene il motivo) |
 | GET | `/applications/{id}/interview` | → `Interview {status, max_questions, messages[]}` |
 | POST | `/applications/{id}/retry` | solo se `status = error`: rilancia l'analisi → `Application` |
-| POST | `/applications/{id}/survey` | `{rating 1-5, perceived_fairness 1-5, comment?}` → 204 |
 
 ## Colloquio (WebSocket)
 `ws://localhost:8000/api/v1/ws/interview/{application_id}?token=<JWT>` (dal frontend: `/api/v1/ws/...`, passa dal proxy di Vite)
@@ -51,9 +58,9 @@ Se la connessione cade, riconnettendosi il server rimanda l'ultima domanda.
 |---|---|---|
 | GET | `/recruiter/jobs` | → `Job[]` (i propri, tutti gli stati) |
 | GET | `/recruiter/jobs/{job_id}/ranking` | → `Ranking {job_id, top_m, entries: [{rank, application_id, pseudonym, status, screening_score, interview_score, final_score}]}` — **nessun dato personale** |
-| GET | `/recruiter/applications/{id}` | → `AnonymousApplicationDetail {pseudonym, status, anonymized_cv, screening, interview_evaluation, interview_transcript}` |
-| POST | `/recruiter/applications/{id}/reveal` | `{reason}` → `{full_name, email, revealed_at}`; solo dopo il colloquio; scrive in `audit_logs` |
-| POST | `/recruiter/applications/{id}/outcome` | `{decision: hired\|not_selected, feedback_text}` → 204; invia e-mail simulata |
+| GET | `/recruiter/applications/{id}` | → `AnonymousApplicationDetail {pseudonym, status, anonymized_cv, screening, interview_evaluation, interview_transcript, live_interview_at, identity_visible_from, identity (null finché non è visibile), can_decide}` |
+| GET | `/recruiter/applications/{id}/cv` | → PDF originale; 403 prima di 1 ora dal colloquio dal vivo (audit `original_cv_download`) |
+| POST | `/recruiter/applications/{id}/outcome` | `{decision: hired\|not_selected, feedback_text?}` → 204; `feedback_text` obbligatorio (≥ 10 caratteri) **solo** se `not_selected`; consentito da 1 ora prima del colloquio dal vivo |
 
 Ogni chiamata del recruiter su un annuncio aggiorna `last_recruiter_activity_at` (regola dei 30 giorni).
 
@@ -63,6 +70,8 @@ Ogni chiamata del recruiter su un annuncio aggiorna `last_recruiter_activity_at`
 | GET | `/health` | tutti | `{"status":"ok"}` |
 | GET | `/system/clock` | tutti | ora simulata |
 | POST | `/system/clock/advance` | admin | `{days}`: sposta avanti l'orologio |
-| POST | `/system/scheduler/run` | admin | applica la regola dei 30 giorni → `{suspended_jobs, expired_applications, notifications_sent}` |
+| POST | `/system/scheduler/run` | admin | chiude gli annunci scaduti e applica la regola dei 30 giorni (sospende l'annuncio e **blocca il recruiter**) → `{closed_jobs, blocked_recruiters, suspended_jobs, expired_applications, notifications_sent}` |
 | GET | `/system/outbox` | admin | e-mail simulate inviate |
+| GET | `/system/blocked-recruiters` | admin | recruiter bloccati dalla regola anti-ghosting |
+| POST | `/system/users/{id}/unblock` | admin | sblocca un recruiter → 204 |
 | GET | `/feed/jobs.xml` | tutti | feed XML schema.org/JobPosting (cross-posting simulato) |

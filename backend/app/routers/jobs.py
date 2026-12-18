@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from ..deps import require_role
 from ..models import JobPosting, JobStatus, Role, User
 from ..schemas import JobIn, JobOut, JobUpdate
 from ..services import audit, clock
+from ..services.live_interview import _aware
 
 router = APIRouter(prefix="/jobs", tags=["annunci"])
 recruiter_only = require_role(Role.recruiter, Role.admin)
@@ -17,7 +19,10 @@ recruiter_only = require_role(Role.recruiter, Role.admin)
 @router.get("", response_model=list[JobOut])
 def list_open_jobs(db: Session = Depends(get_db)):
     """Annunci aperti, visibili a tutti (anche senza login)."""
-    return db.scalars(select(JobPosting).where(JobPosting.status == JobStatus.open).order_by(JobPosting.created_at.desc())).all()
+    now = clock.now(db)
+    jobs = db.scalars(select(JobPosting).where(JobPosting.status == JobStatus.open).order_by(JobPosting.created_at.desc())).all()
+    # Nasconde subito gli annunci scaduti, anche prima che lo scheduler li chiuda.
+    return [j for j in jobs if not j.closes_at or _aware(j.closes_at) > now]
 
 
 @router.get("/{job_id}", response_model=JobOut)
@@ -28,10 +33,19 @@ def get_job(job_id: uuid.UUID, db: Session = Depends(get_db)):
     return job
 
 
+def ensure_not_blocked(user: User) -> None:
+    if user.blocked_at is not None:
+        raise HTTPException(403, f"Account bloccato: {user.blocked_reason or 'contatta l amministratore'}")
+
+
 @router.post("", response_model=JobOut, status_code=201)
 def create_job(body: JobIn, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
+    ensure_not_blocked(user)
     now = clock.now(db)
-    job = JobPosting(**body.model_dump(), recruiter_id=user.id, status=JobStatus.open,
+    data = body.model_dump(exclude={"active_days"})
+    if body.active_days:
+        data["closes_at"] = now + timedelta(days=body.active_days)
+    job = JobPosting(**data, recruiter_id=user.id, status=JobStatus.open,
                      published_at=now, last_recruiter_activity_at=now)
     db.add(job)
     db.flush()
@@ -51,8 +65,14 @@ def own_job(job_id: uuid.UUID, db: Session, user: User) -> JobPosting:
 
 @router.patch("/{job_id}", response_model=JobOut)
 def update_job(job_id: uuid.UUID, body: JobUpdate, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
+    ensure_not_blocked(user)
     job = own_job(job_id, db, user)
-    for k, v in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    if changes.pop("active_days", None):
+        changes["closes_at"] = clock.now(db) + timedelta(days=body.active_days)
+        if job.status == JobStatus.closed:
+            changes.setdefault("status", JobStatus.open)  # prolungare riapre un annuncio scaduto
+    for k, v in changes.items():
         setattr(job, k, v)
     job.last_recruiter_activity_at = clock.now(db)
     db.commit()

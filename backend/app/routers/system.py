@@ -1,15 +1,16 @@
 """Endpoint di supporto alla demo: orologio simulato, scheduler, casella e-mail finta, feed annunci."""
+import uuid
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import require_role
 from ..models import JobPosting, JobStatus, Notification, Role, User
-from ..schemas import ClockAdvanceIn, ClockOut, NotificationOut, SchedulerReport
-from ..services import clock, scheduler
+from ..schemas import BlockedRecruiterOut, ClockAdvanceIn, ClockOut, NotificationOut, SchedulerReport
+from ..services import audit, clock, scheduler
 
 router = APIRouter(tags=["sistema"])
 admin_only = require_role(Role.admin)
@@ -36,6 +37,22 @@ def advance_clock(body: ClockAdvanceIn, db: Session = Depends(get_db), _: User =
 @router.post("/system/scheduler/run", response_model=SchedulerReport)
 def run_scheduler(db: Session = Depends(get_db), _: User = Depends(admin_only)):
     return scheduler.run(db)
+
+
+@router.get("/system/blocked-recruiters", response_model=list[BlockedRecruiterOut])
+def blocked_recruiters(db: Session = Depends(get_db), _: User = Depends(admin_only)):
+    return db.scalars(select(User).where(User.blocked_at.is_not(None)).order_by(User.blocked_at.desc())).all()
+
+
+@router.post("/system/users/{user_id}/unblock", status_code=204)
+def unblock(user_id: uuid.UUID, db: Session = Depends(get_db), admin: User = Depends(admin_only)):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "Utente non trovato")
+    user.blocked_at = None
+    user.blocked_reason = None
+    audit.log(db, admin.id, "recruiter_unblocked", "user", user.id)
+    db.commit()
 
 
 @router.get("/system/outbox", response_model=list[NotificationOut])

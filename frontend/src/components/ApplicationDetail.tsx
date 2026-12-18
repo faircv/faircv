@@ -1,35 +1,52 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { AnonymousApplicationDetail, RevealOut } from "../api/types";
+import type { AnonymousApplicationDetail } from "../api/types";
 
-// Dettaglio anonimo di una candidatura per il recruiter, con svelamento identita' ed esito finale.
+const fmt = (iso: string) =>
+  new Date(iso).toLocaleString("it-IT", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+// Dettaglio di una candidatura per il recruiter. Resta anonimo fino a 1 ora prima del colloquio dal vivo,
+// poi mostra da solo nome, e-mail e CV originale. L'esito si da' dopo il colloquio dal vivo.
 export default function ApplicationDetail({ appId, onChange }: { appId: string; onChange: () => void }) {
   const [d, setD] = useState<AnonymousApplicationDetail | null>(null);
-  const [identity, setIdentity] = useState<RevealOut | null>(null);
-  const [reason, setReason] = useState("");
   const [decision, setDecision] = useState<"hired" | "not_selected">("hired");
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
   const load = () => api.anonymousDetail(appId).then(setD).catch((e) => setError(e.message));
-  useEffect(() => { setIdentity(null); load(); }, [appId]);
+  useEffect(() => { load(); }, [appId]);
 
-  async function reveal(e: FormEvent) {
-    e.preventDefault();
-    try { setIdentity(await api.reveal(appId, reason)); load(); onChange(); } catch (err) { setError((err as Error).message); }
-  }
   async function outcome(e: FormEvent) {
     e.preventDefault();
-    try { await api.outcome(appId, decision, feedback); load(); onChange(); } catch (err) { setError((err as Error).message); }
+    setError("");
+    try {
+      await api.outcome(appId, decision, feedback.trim() || null);
+      load();
+      onChange();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   if (!d) return error ? <p className="error">{error}</p> : <p>Caricamento…</p>;
   const ev = d.interview_evaluation as { score?: number; strengths?: string[]; weaknesses?: string[]; summary?: string } | null;
-  const canDecide = d.status === "interview_done" || d.status === "revealed";
+  const negative = decision === "not_selected";
 
   return (
     <div className="detail">
-      <h4>{identity ? `${identity.full_name} (${identity.email})` : d.pseudonym} — {d.status}</h4>
+      <h4>{d.identity ? `${d.identity.full_name} (${d.identity.email})` : d.pseudonym} — {d.status}</h4>
+
+      {d.live_interview_at && (
+        <div className="live">
+          <p><b>Colloquio dal vivo:</b> {fmt(d.live_interview_at)}</p>
+          {d.identity ? (
+            <button onClick={() => api.downloadCv(appId).catch((e) => setError(e.message))}>Apri il CV originale</button>
+          ) : (
+            d.identity_visible_from && <p><i>Nome, contatti e CV originale saranno visibili da {fmt(d.identity_visible_from)} (1 ora prima).</i></p>
+          )}
+        </div>
+      )}
+
       {d.screening && (
         <>
           <p><b>Screening:</b> {d.screening.score}/100 — {d.screening.rationale}</p>
@@ -37,31 +54,33 @@ export default function ApplicationDetail({ appId, onChange }: { appId: string; 
         </>
       )}
       {ev && (
-        <p><b>Colloquio:</b> {ev.score}/100 — {ev.summary}<br />
+        <p><b>Colloquio AI:</b> {ev.score}/100 — {ev.summary}<br />
           Punti di forza: {ev.strengths?.join(", ") || "-"} · da migliorare: {ev.weaknesses?.join(", ") || "-"}</p>
       )}
       <details><summary>CV anonimizzato</summary><pre className="cv">{d.anonymized_cv}</pre></details>
       {d.interview_transcript.length > 0 && (
-        <details><summary>Trascrizione del colloquio</summary>
+        <details><summary>Trascrizione del colloquio AI</summary>
           <div className="chat">{d.interview_transcript.map((m, i) => <div key={i} className={`bubble ${m.sender}`}>{m.content}</div>)}</div>
         </details>
       )}
-      {canDecide && !identity && (
-        <form onSubmit={reveal}>
-          <p><b>Svela identità</b> (l'operazione viene registrata nel log di audit)</p>
-          <input placeholder="Motivazione" value={reason} onChange={(e) => setReason(e.target.value)} minLength={5} required />{" "}
-          <button type="submit">Svela</button>
-        </form>
+
+      {d.status === "not_selected" && !d.can_decide && (
+        <p><i>Esito già registrato (scartato in automatico se il punteggio finale era sotto il minimo dell'annuncio).</i></p>
       )}
-      {canDecide && (
+
+      {d.can_decide && (
         <form onSubmit={outcome}>
-          <p><b>Esito finale</b></p>
+          <p><b>Esito finale</b> (dopo il colloquio dal vivo)</p>
           <select value={decision} onChange={(e) => setDecision(e.target.value as "hired" | "not_selected")}>
             <option value="hired">Assunto</option>
             <option value="not_selected">Non selezionato</option>
           </select><br />
-          <textarea rows={3} style={{ width: "100%" }} placeholder="Feedback per il candidato (obbligatorio)"
-            value={feedback} onChange={(e) => setFeedback(e.target.value)} minLength={10} required /><br />
+          {negative && (
+            <>
+              <textarea rows={3} style={{ width: "100%" }} placeholder="Feedback per il candidato (obbligatorio se l'esito è negativo)"
+                value={feedback} onChange={(e) => setFeedback(e.target.value)} minLength={10} required /><br />
+            </>
+          )}
           <button type="submit">Invia esito</button>
         </form>
       )}

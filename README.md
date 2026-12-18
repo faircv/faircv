@@ -2,7 +2,7 @@
 
 Piattaforma di selezione del personale equa e trasparente: i CV vengono anonimizzati, valutati da
 uno Screener AI e i candidati idonei fanno un colloquio in chat con un Interviewer AI. Il recruiter vede una
-graduatoria anonima e svela l'identità solo alla fine, con log di audit. Regola anti-ghosting: dopo 30 giorni
+graduatoria anonima; chi supera il colloquio AI ottiene in automatico un colloquio dal vivo, e nome e CV diventano visibili al recruiter solo 1 ora prima (log di audit). Regola anti-ghosting: dopo 30 giorni
 senza risposta l'annuncio viene sospeso e i candidati avvisati.
 
 Progetto 46 – Andrea, Santolo, Giuseppe, Felice.
