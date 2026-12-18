@@ -1,0 +1,57 @@
+// Specchio di backend/app/schemas.py: se cambiate il contratto, aggiornate entrambi + docs/API.md.
+
+export type Role = "candidate" | "recruiter" | "admin";
+export type JobStatus = "draft" | "open" | "suspended" | "closed";
+export type ApplicationStatus =
+  | "submitted" | "anonymizing" | "screening" | "rejected"
+  | "interview_pending" | "interview_in_progress" | "interview_done"
+  | "revealed" | "hired" | "not_selected" | "expired" | "error";
+
+export interface User { id: string; email: string; full_name: string; role: Role }
+export interface TokenOut { access_token: string; token_type: "bearer"; user: User }
+
+export interface JobIn {
+  title: string; description: string; requirements: string[]; nice_to_have: string[];
+  location?: string | null; contract_type?: string | null; top_m: number;
+  screening_threshold: number; closes_at?: string | null;
+}
+export interface Job extends JobIn {
+  id: string; status: JobStatus; published_at: string | null; created_at: string;
+}
+
+export interface Application {
+  id: string; job_id: string; job_title: string; pseudonym: string;
+  status: ApplicationStatus; created_at: string; updated_at: string; feedback: string | null;
+}
+
+export interface InterviewMessage { sender: "interviewer" | "candidate"; content: string; created_at: string }
+export interface Interview { status: "open" | "completed" | "abandoned"; max_questions: number; messages: InterviewMessage[] }
+
+export interface RankingEntry {
+  rank: number; application_id: string; pseudonym: string; status: ApplicationStatus;
+  screening_score: number | null; interview_score: number | null; final_score: number | null;
+}
+export interface Ranking { job_id: string; top_m: number; entries: RankingEntry[] }
+
+export interface Screening {
+  score: number; decision: "pass" | "reject"; matched_requirements: string[];
+  missing_requirements: string[]; rationale: string;
+}
+export interface AnonymousApplicationDetail {
+  application_id: string; pseudonym: string; status: ApplicationStatus; anonymized_cv: string | null;
+  screening: Screening | null; interview_evaluation: Record<string, unknown> | null;
+  interview_transcript: InterviewMessage[];
+}
+export interface RevealOut { application_id: string; full_name: string; email: string; revealed_at: string }
+
+// Messaggi WebSocket del colloquio
+export type WsServerMsg =
+  | { type: "question"; content: string }
+  | { type: "completed"; content: string }
+  | { type: "error"; detail: string };
+export type WsClientMsg = { type: "answer"; content: string };
+
+export interface Clock { now: string; offset_days: number }
+export interface SchedulerReport { suspended_jobs: string[]; expired_applications: string[]; notifications_sent: number }
+export interface Notification { id: string; user_id: string; kind: string; subject: string; body: string; sent_at: string }
+export interface SurveyIn { rating: number; perceived_fairness: number; comment?: string | null }

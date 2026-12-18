@@ -1,0 +1,69 @@
+import { FormEvent, useEffect, useState } from "react";
+import { api } from "../api/client";
+import type { Job, Ranking } from "../api/types";
+import ApplicationDetail from "../components/ApplicationDetail";
+
+export default function RecruiterPage() {
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [ranking, setRanking] = useState<Ranking | null>(null);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [requirements, setRequirements] = useState("");
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const load = () => api.recruiterJobs().then(setJobs).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await api.createJob({
+        title, description, requirements: requirements.split(",").map((r) => r.trim()).filter(Boolean),
+        nice_to_have: [], top_m: 5, screening_threshold: 60,
+      });
+      setTitle(""); setDescription(""); setRequirements("");
+      load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <>
+      <h2>Area recruiter</h2>
+      {error && <p className="error">{error}</p>}
+      <form className="card" onSubmit={create}>
+        <h3>Nuovo annuncio</h3>
+        <input placeholder="Titolo" value={title} onChange={(e) => setTitle(e.target.value)} required /><br />
+        <textarea placeholder="Descrizione" value={description} onChange={(e) => setDescription(e.target.value)} required /><br />
+        <input placeholder="Requisiti separati da virgola" value={requirements} onChange={(e) => setRequirements(e.target.value)} /><br />
+        <button type="submit">Pubblica</button>
+      </form>
+      {jobs.map((j) => (
+        <div className="card" key={j.id}>
+          <h3>{j.title} <small>({j.status})</small></h3>
+          <button onClick={() => { setSelected(null); api.ranking(j.id).then(setRanking); }}>Graduatoria anonima</button>
+          {ranking?.job_id === j.id && (
+            <table>
+              <thead><tr><th>#</th><th>Candidato</th><th>Screening</th><th>Colloquio</th><th>Finale</th><th>Stato</th><th></th></tr></thead>
+              <tbody>
+                {ranking.entries.map((r) => (
+                  <tr key={r.application_id}>
+                    <td>{r.rank}</td><td>{r.pseudonym}</td><td>{r.screening_score ?? "-"}</td>
+                    <td>{r.interview_score ?? "-"}</td><td>{r.final_score ?? "-"}</td><td>{r.status}</td>
+                    <td><button onClick={() => setSelected(r.application_id)}>Dettaglio</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {ranking?.job_id === j.id && ranking.entries.length === 0 && <p>Nessun candidato ha ancora superato lo screening.</p>}
+          {ranking?.job_id === j.id && selected && (
+            <ApplicationDetail appId={selected} onChange={() => api.ranking(j.id).then(setRanking)} />
+          )}
+        </div>
+      ))}
+    </>
+  );
+}

@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:16
+    container_name: faircv-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-faircv}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-faircv}
+      POSTGRES_DB: ${POSTGRES_DB:-faircv}
+    ports:
+      - "5432:5432"
+    volumes:
+      - faircv-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-faircv}"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  faircv-pgdata:

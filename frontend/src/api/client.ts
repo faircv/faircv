@@ -1,0 +1,77 @@
+import type {
+  AnonymousApplicationDetail, Application, Clock, Interview, Job, JobIn, Notification, Ranking, RevealOut,
+  SchedulerReport, SurveyIn, TokenOut, User,
+} from "./types";
+
+const API = "/api/v1";
+
+export function getToken(): string | null {
+  return localStorage.getItem("faircv_token");
+}
+export function setSession(t: TokenOut | null) {
+  if (t) {
+    localStorage.setItem("faircv_token", t.access_token);
+    localStorage.setItem("faircv_user", JSON.stringify(t.user));
+  } else {
+    localStorage.removeItem("faircv_token");
+    localStorage.removeItem("faircv_user");
+  }
+}
+export function getUser(): User | null {
+  const u = localStorage.getItem("faircv_user");
+  return u ? (JSON.parse(u) as User) : null;
+}
+
+async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  const res = await fetch(API + path, { ...init, headers });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : `Errore ${res.status}`);
+  }
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+export const api = {
+  register: (email: string, password: string, full_name: string, role: "candidate" | "recruiter") =>
+    req<TokenOut>("/auth/register", { method: "POST", body: JSON.stringify({ email, password, full_name, role }) }),
+  login: (email: string, password: string) =>
+    req<TokenOut>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+
+  jobs: () => req<Job[]>("/jobs"),
+  job: (id: string) => req<Job>(`/jobs/${id}`),
+  createJob: (body: JobIn) => req<Job>("/jobs", { method: "POST", body: JSON.stringify(body) }),
+
+  apply: (jobId: string, cv: File) => {
+    const fd = new FormData();
+    fd.append("cv", cv);
+    fd.append("ai_consent", "true");
+    return req<Application>(`/jobs/${jobId}/applications`, { method: "POST", body: fd });
+  },
+  myApplications: () => req<Application[]>("/me/applications"),
+  interview: (appId: string) => req<Interview>(`/applications/${appId}/interview`),
+  retry: (appId: string) => req<Application>(`/applications/${appId}/retry`, { method: "POST" }),
+  survey: (appId: string, body: SurveyIn) =>
+    req<void>(`/applications/${appId}/survey`, { method: "POST", body: JSON.stringify(body) }),
+
+  recruiterJobs: () => req<Job[]>("/recruiter/jobs"),
+  ranking: (jobId: string) => req<Ranking>(`/recruiter/jobs/${jobId}/ranking`),
+  anonymousDetail: (appId: string) => req<AnonymousApplicationDetail>(`/recruiter/applications/${appId}`),
+  reveal: (appId: string, reason: string) =>
+    req<RevealOut>(`/recruiter/applications/${appId}/reveal`, { method: "POST", body: JSON.stringify({ reason }) }),
+  outcome: (appId: string, decision: "hired" | "not_selected", feedback_text: string) =>
+    req<void>(`/recruiter/applications/${appId}/outcome`, { method: "POST", body: JSON.stringify({ decision, feedback_text }) }),
+
+  clock: () => req<Clock>("/system/clock"),
+  advanceClock: (days: number) => req<Clock>("/system/clock/advance", { method: "POST", body: JSON.stringify({ days }) }),
+  runScheduler: () => req<SchedulerReport>("/system/scheduler/run", { method: "POST" }),
+  outbox: () => req<Notification[]>("/system/outbox"),
+};
+
+export function interviewSocket(appId: string): WebSocket {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  return new WebSocket(`${proto}://${location.host}${API}/ws/interview/${appId}?token=${getToken()}`);
+}
