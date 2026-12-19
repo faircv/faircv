@@ -9,7 +9,7 @@ from ..db import get_db
 from ..deps import require_role
 from ..models import JobPosting, JobStatus, Role, User
 from ..schemas import JobIn, JobOut, JobUpdate
-from ..services import audit, clock
+from ..services import audit, clock, ghosting
 from ..services.live_interview import _aware
 
 router = APIRouter(prefix="/jobs", tags=["annunci"])
@@ -33,14 +33,17 @@ def get_job(job_id: uuid.UUID, db: Session = Depends(get_db)):
     return job
 
 
-def ensure_not_blocked(user: User) -> None:
+def ensure_not_blocked(db: Session, user: User) -> None:
+    """Un recruiter sospeso (esiti in ritardo da piu' di 30 giorni) non puo' pubblicare ne' modificare annunci."""
+    ghosting.refresh(db, user)
+    db.commit()
     if user.blocked_at is not None:
-        raise HTTPException(403, f"Account bloccato: {user.blocked_reason or 'contatta l amministratore'}")
+        raise HTTPException(403, f"Account sospeso: {user.blocked_reason}")
 
 
 @router.post("", response_model=JobOut, status_code=201)
 def create_job(body: JobIn, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
-    ensure_not_blocked(user)
+    ensure_not_blocked(db, user)
     now = clock.now(db)
     data = body.model_dump(exclude={"active_days"})
     if body.active_days:
@@ -65,7 +68,7 @@ def own_job(job_id: uuid.UUID, db: Session, user: User) -> JobPosting:
 
 @router.patch("/{job_id}", response_model=JobOut)
 def update_job(job_id: uuid.UUID, body: JobUpdate, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
-    ensure_not_blocked(user)
+    ensure_not_blocked(db, user)
     job = own_job(job_id, db, user)
     changes = body.model_dump(exclude_unset=True)
     if changes.pop("active_days", None):

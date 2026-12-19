@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { Job, Ranking, User } from "../api/types";
+import type { Job, Overdue, Ranking, User } from "../api/types";
 import ApplicationDetail from "../components/ApplicationDetail";
 
 export default function RecruiterPage() {
@@ -11,12 +11,18 @@ export default function RecruiterPage() {
   const [requirements, setRequirements] = useState("");
   const [threshold, setThreshold] = useState(60); // punteggio minimo: sotto, scarto automatico
   const [activeDays, setActiveDays] = useState(30); // per quanti giorni l'annuncio resta attivo
-  const [me, setMe] = useState<User | null>(null); // serve per sapere se l'account e' bloccato
+  const [me, setMe] = useState<User | null>(null); // serve per sapere se l'account e' sospeso
+  const [overdue, setOverdue] = useState<Overdue[]>([]); // esiti in ritardo da piu' di 30 giorni
+  const [overdueOpen, setOverdueOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
 
   const load = () => api.recruiterJobs().then(setJobs).catch((e) => setError(e.message));
-  useEffect(() => { load(); api.me().then(setMe).catch(() => {}); }, []);
+  const refreshStatus = () => {
+    api.me().then(setMe).catch(() => {});
+    api.overdue().then(setOverdue).catch(() => {});
+  };
+  useEffect(() => { load(); refreshStatus(); }, []);
   const blocked = Boolean(me?.blocked_at);
 
   async function create(e: FormEvent) {
@@ -39,8 +45,19 @@ export default function RecruiterPage() {
       {error && <p className="error">{error}</p>}
       {blocked && (
         <div className="card blocked">
-          <b>Account bloccato.</b> Motivo: {me?.blocked_reason}. Non puoi pubblicare né modificare annunci finché
-          l'amministratore non sblocca l'account.
+          <b>Account sospeso.</b> Hai {overdue.length} esiti in ritardo da più di 30 giorni: finché non li invii
+          non puoi pubblicare né modificare annunci. Appena li invii tutti l'account si riattiva da solo.
+          <ul>
+            {overdue.map((o) => (
+              <li key={o.application_id}>
+                {o.job_title} — {o.pseudonym} — in ritardo di {o.days_late} giorni{" "}
+                <button onClick={() => setOverdueOpen(o.application_id)}>Invia esito</button>
+                {overdueOpen === o.application_id && (
+                  <ApplicationDetail appId={o.application_id} onChange={() => { setOverdueOpen(null); refreshStatus(); load(); }} />
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       <form className="card" onSubmit={create} style={blocked ? { opacity: 0.5, pointerEvents: "none" } : undefined}>
@@ -81,7 +98,7 @@ export default function RecruiterPage() {
           )}
           {ranking?.job_id === j.id && ranking.entries.length === 0 && <p>Nessun candidato ha ancora superato lo screening.</p>}
           {ranking?.job_id === j.id && selected && (
-            <ApplicationDetail appId={selected} onChange={() => api.ranking(j.id).then(setRanking)} />
+            <ApplicationDetail appId={selected} onChange={() => { api.ranking(j.id).then(setRanking); refreshStatus(); }} />
           )}
         </div>
       ))}

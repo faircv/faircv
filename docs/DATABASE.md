@@ -21,7 +21,7 @@ erDiagram
 
 | Tabella | A cosa serve | Campi chiave |
 |---|---|---|
-| `users` | Utenti e ruolo | `email` (unica), `password_hash` (bcrypt), `role` = candidate / recruiter / admin, `blocked_at` + `blocked_reason` (recruiter bloccato dalla regola anti-ghosting) |
+| `users` | Utenti e ruolo | `email` (unica), `password_hash` (bcrypt), `role` = candidate / recruiter / admin, `blocked_at` + `blocked_reason` (recruiter sospeso: esiti in ritardo da più di 30 giorni; si azzerano da soli) |
 | `job_postings` | Annunci | `requirements`, `nice_to_have` (JSON), `top_m`, `screening_threshold` (punteggio minimo: sotto, scarto automatico), `closes_at` (fine della durata scelta dal recruiter), `status` = draft / open / suspended / closed, `last_recruiter_activity_at` (regola 30 giorni) |
 | `applications` | Candidature | `pseudonym` ("Candidato #A7F3"), `status` (vedi sotto), `screening_score`, `interview_score`, `final_score` = 40% screening + 60% colloquio, `live_interview_at` (colloquio dal vivo fissato in automatico), `ai_consent_at`, `data_purged_at` |
 | `cv_documents` | CV | `encrypted_pdf` (Fernet, diventa NULL quando si cancellano i dati), `anonymized_text`, `anonymization_report` |
@@ -47,7 +47,6 @@ stateDiagram-v2
     interview_in_progress --> not_selected : punteggio finale < minimo (automatico, feedback AI)
     live_interview --> hired : dopo il colloquio dal vivo
     live_interview --> not_selected : dopo il colloquio dal vivo (feedback obbligatorio)
-    live_interview --> expired : 30 giorni senza esito
     anonymizing --> error
     screening --> error
 ```

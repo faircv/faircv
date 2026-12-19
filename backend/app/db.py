@@ -36,3 +36,6 @@ def init_db() -> None:
             conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMP WITH TIME ZONE"))
             conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_reason TEXT"))
             conn.execute(text("ALTER TABLE applications ADD COLUMN IF NOT EXISTS live_interview_at TIMESTAMP WITH TIME ZONE"))
+            # Nuova regola dei 30 giorni: gli annunci non vengono piu' sospesi e la sospensione del recruiter
+            # viene ricalcolata dagli esiti in ritardo (services/ghosting.py).
+            conn.execute(text("UPDATE job_postings SET status = 'open' WHERE status = 'suspended'"))

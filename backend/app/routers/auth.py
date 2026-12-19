@@ -7,6 +7,7 @@ from ..db import get_db
 from ..deps import current_user
 from ..models import Role, User
 from ..schemas import LoginIn, RegisterIn, TokenOut, UserOut
+from ..services import ghosting
 from ..security import create_token, hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -47,5 +48,7 @@ def token(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
 
 
 @router.get("/me", response_model=UserOut)
-def me(user: User = Depends(current_user)):
+def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ghosting.refresh(db, user)  # sospensione anti-ghosting sempre aggiornata
+    db.commit()
     return user

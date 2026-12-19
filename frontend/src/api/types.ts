@@ -9,7 +9,7 @@ export type ApplicationStatus =
 
 export interface User {
   id: string; email: string; full_name: string; role: Role;
-  blocked_at?: string | null; blocked_reason?: string | null; // account recruiter bloccato (anti-ghosting)
+  blocked_at?: string | null; blocked_reason?: string | null; // recruiter sospeso (esiti in ritardo > 30 giorni)
 }
 export interface TokenOut { access_token: string; token_type: "bearer"; user: User }
 
@@ -62,6 +62,8 @@ export type WsServerMsg =
 export type WsClientMsg = { type: "answer"; content: string };
 
 export interface Clock { now: string; offset_days: number }
-export interface SchedulerReport { closed_jobs: string[]; blocked_recruiters: string[]; suspended_jobs: string[]; expired_applications: string[]; notifications_sent: number }
+export interface SchedulerReport { closed_jobs: string[]; blocked_recruiters: string[]; unblocked_recruiters: string[] }
 export interface Notification { id: string; user_id: string; kind: string; subject: string; body: string; sent_at: string }
-export interface BlockedRecruiter { id: string; email: string; full_name: string; blocked_at: string; blocked_reason: string | null }
+export interface BlockedRecruiter { id: string; email: string; full_name: string; blocked_at: string; blocked_reason: string | null; overdue: number }
+// Esito in ritardo da piu' di 30 giorni: finche' ce ne sono il recruiter e' sospeso
+export interface Overdue { application_id: string; job_id: string; job_title: string; pseudonym: string; waiting_since: string; days_late: number }

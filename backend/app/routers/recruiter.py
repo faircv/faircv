@@ -13,12 +13,13 @@ from ..schemas import (
     InterviewMessageOut,
     JobOut,
     OutcomeIn,
+    OverdueOut,
     RankingEntry,
     RankingOut,
     RevealOut,
     ScreeningOut,
 )
-from ..services import audit, clock, email, live_interview, storage
+from ..services import audit, clock, email, ghosting, live_interview, storage
 from .jobs import own_job
 
 router = APIRouter(prefix="/recruiter", tags=["recruiter"])
@@ -131,4 +132,17 @@ def set_outcome(application_id: uuid.UUID, body: OutcomeIn, db: Session = Depend
     email.send(db, app.candidate_id, "final_outcome", f"Esito finale: {app.job.title}", text)
     audit.log(db, user.id, "outcome_set", "application", app.id, {"decision": body.decision.value})
     touch(db, app.job)
+    db.flush()
+    ghosting.refresh(db, user)  # se era l'ultimo esito in ritardo, l'account si riattiva da solo
     db.commit()
+
+
+@router.get("/overdue", response_model=list[OverdueOut])
+def overdue(db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
+    """Esiti in ritardo da piu' di 30 giorni: finche' ce ne sono, l'account e' sospeso."""
+    now = clock.now(db)
+    return [
+        OverdueOut(application_id=a.id, job_id=a.job_id, job_title=a.job.title, pseudonym=a.pseudonym,
+                   waiting_since=ghosting.waiting_since(a), days_late=(now - ghosting.waiting_since(a)).days)
+        for a in ghosting.overdue_applications(db, user.id)
+    ]

@@ -193,11 +193,20 @@ class ClockAdvanceIn(BaseModel):
 
 
 class SchedulerReport(BaseModel):
-    closed_jobs: list[uuid.UUID] = []
-    blocked_recruiters: list[uuid.UUID] = []
-    suspended_jobs: list[uuid.UUID]
-    expired_applications: list[uuid.UUID]
-    notifications_sent: int
+    closed_jobs: list[uuid.UUID] = []  # annunci chiusi perche' scaduta la durata
+    blocked_recruiters: list[uuid.UUID] = []  # recruiter appena sospesi (esiti in ritardo > 30 giorni)
+    unblocked_recruiters: list[uuid.UUID] = []  # recruiter riattivati (nessun esito in ritardo)
+
+
+class OverdueOut(BaseModel):
+    """Esito che il recruiter deve inviare: in ritardo da piu' di 30 giorni."""
+
+    application_id: uuid.UUID
+    job_id: uuid.UUID
+    job_title: str
+    pseudonym: str
+    waiting_since: datetime
+    days_late: int
 
 
 class NotificationOut(ORM):
@@ -219,3 +228,4 @@ class BlockedRecruiterOut(ORM):
     full_name: str
     blocked_at: datetime
     blocked_reason: str | None
+    overdue: int = 0

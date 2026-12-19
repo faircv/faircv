@@ -18,7 +18,7 @@ def _run_scheduler_once() -> None:
     db = SessionLocal()
     try:
         report = scheduler.run(db)
-        if report.suspended_jobs or report.expired_applications:
+        if report.closed_jobs or report.blocked_recruiters or report.unblocked_recruiters:
             log.info("Scheduler 30 giorni: %s", report)
     finally:
         db.close()

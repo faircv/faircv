@@ -1,5 +1,5 @@
 import type {
-  AnonymousApplicationDetail, Application, BlockedRecruiter, Clock, Interview, Job, JobIn, Notification, Ranking,
+  AnonymousApplicationDetail, Application, BlockedRecruiter, Clock, Interview, Job, JobIn, Notification, Overdue, Ranking,
   SchedulerReport, TokenOut, User,
 } from "./types";
 
@@ -57,6 +57,7 @@ export const api = {
   retry: (appId: string) => req<Application>(`/applications/${appId}/retry`, { method: "POST" }),
 
   recruiterJobs: () => req<Job[]>("/recruiter/jobs"),
+  overdue: () => req<Overdue[]>("/recruiter/overdue"),
   ranking: (jobId: string) => req<Ranking>(`/recruiter/jobs/${jobId}/ranking`),
   anonymousDetail: (appId: string) => req<AnonymousApplicationDetail>(`/recruiter/applications/${appId}`),
   // CV originale (PDF): disponibile solo da 1 ora prima del colloquio dal vivo
@@ -73,7 +74,6 @@ export const api = {
   runScheduler: () => req<SchedulerReport>("/system/scheduler/run", { method: "POST" }),
   outbox: () => req<Notification[]>("/system/outbox"),
   blockedRecruiters: () => req<BlockedRecruiter[]>("/system/blocked-recruiters"),
-  unblock: (userId: string) => req<void>(`/system/users/${userId}/unblock`, { method: "POST" }),
 };
 
 export function interviewSocket(appId: string): WebSocket {

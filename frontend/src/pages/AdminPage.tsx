@@ -28,20 +28,18 @@ export default function AdminPage() {
         <p>Data simulata: <b>{clock ? new Date(clock.now).toLocaleString("it-IT") : "-"}</b> (+{clock?.offset_days.toFixed(0)} giorni)</p>
         <button onClick={() => run(api.advanceClock(1))}>+1 giorno</button>{" "}
         <button onClick={() => run(api.advanceClock(31))}>+31 giorni</button>{" "}
-        <button onClick={() => run(api.runScheduler().then(setReport))}>Applica regola dei 30 giorni e scadenze</button>
+        <button onClick={() => run(api.runScheduler().then(setReport))}>Applica regola dei 30 giorni e scadenze annunci</button>
         {report && (
-          <p>Annunci chiusi per scadenza: {report.closed_jobs.length} · annunci sospesi: {report.suspended_jobs.length}
-            {" "}· recruiter bloccati: {report.blocked_recruiters.length} · candidature scadute: {report.expired_applications.length} · notifiche inviate: {report.notifications_sent}</p>
+          <p>Annunci chiusi per scadenza: {report.closed_jobs.length} · recruiter sospesi ora: {report.blocked_recruiters.length}
+            {" "}· recruiter riattivati: {report.unblocked_recruiters.length}</p>
         )}
       </div>
       <div className="card">
-        <h3>Recruiter bloccati ({blocked.length})</h3>
-        {blocked.length === 0 && <p>Nessun account bloccato.</p>}
+        <h3>Recruiter sospesi ({blocked.length})</h3>
+        <p><i>Si riattivano da soli quando inviano tutti gli esiti in ritardo da più di 30 giorni.</i></p>
+        {blocked.length === 0 && <p>Nessun recruiter sospeso.</p>}
         {blocked.map((u) => (
-          <p key={u.id}>
-            <b>{u.full_name}</b> ({u.email}) — {u.blocked_reason}{" "}
-            <button onClick={() => run(api.unblock(u.id))}>Sblocca</button>
-          </p>
+          <p key={u.id}><b>{u.full_name}</b> ({u.email}) — {u.overdue} esiti in ritardo</p>
         ))}
       </div>
       <div className="card">

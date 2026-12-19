@@ -1,8 +1,7 @@
 """Endpoint di supporto alla demo: orologio simulato, scheduler, casella e-mail finta, feed annunci."""
-import uuid
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,7 +9,7 @@ from ..db import get_db
 from ..deps import require_role
 from ..models import JobPosting, JobStatus, Notification, Role, User
 from ..schemas import BlockedRecruiterOut, ClockAdvanceIn, ClockOut, NotificationOut, SchedulerReport
-from ..services import audit, clock, scheduler
+from ..services import clock, ghosting, scheduler
 
 router = APIRouter(tags=["sistema"])
 admin_only = require_role(Role.admin)
@@ -41,18 +40,14 @@ def run_scheduler(db: Session = Depends(get_db), _: User = Depends(admin_only)):
 
 @router.get("/system/blocked-recruiters", response_model=list[BlockedRecruiterOut])
 def blocked_recruiters(db: Session = Depends(get_db), _: User = Depends(admin_only)):
-    return db.scalars(select(User).where(User.blocked_at.is_not(None)).order_by(User.blocked_at.desc())).all()
-
-
-@router.post("/system/users/{user_id}/unblock", status_code=204)
-def unblock(user_id: uuid.UUID, db: Session = Depends(get_db), admin: User = Depends(admin_only)):
-    user = db.get(User, user_id)
-    if not user:
-        raise HTTPException(404, "Utente non trovato")
-    user.blocked_at = None
-    user.blocked_reason = None
-    audit.log(db, admin.id, "recruiter_unblocked", "user", user.id)
+    """Recruiter sospesi dalla regola anti-ghosting (si riattivano da soli inviando gli esiti)."""
+    for u in db.scalars(select(User).where(User.role == Role.recruiter)):
+        ghosting.refresh(db, u)
     db.commit()
+    users = db.scalars(select(User).where(User.blocked_at.is_not(None)).order_by(User.blocked_at.desc())).all()
+    return [BlockedRecruiterOut(id=u.id, email=u.email, full_name=u.full_name, blocked_at=u.blocked_at,
+                                blocked_reason=u.blocked_reason, overdue=len(ghosting.overdue_applications(db, u.id)))
+            for u in users]
 
 
 @router.get("/system/outbox", response_model=list[NotificationOut])

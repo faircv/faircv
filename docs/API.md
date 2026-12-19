@@ -24,7 +24,7 @@ I tipi TypeScript corrispondenti sono in `frontend/src/api/types.ts`; i modelli 
 | POST | `/jobs` | recruiter | `JobIn {title, description, requirements[], nice_to_have[], location?, contract_type?, top_m, screening_threshold, active_days (giorni di attività, default 30)}` → `Job` |
 | PATCH | `/jobs/{job_id}` | recruiter proprietario | campi di `JobIn` + `status` → `Job` (`active_days` prolunga da oggi) |
 
-Un recruiter con account **bloccato** (regola anti-ghosting) riceve 403 su POST e PATCH degli annunci.
+**Regola anti-ghosting:** un recruiter con almeno un esito in ritardo da più di 30 giorni (dalla data del colloquio dal vivo) è **sospeso**: riceve 403 su POST e PATCH degli annunci, ma può inviare gli esiti. Appena non ha più esiti in ritardo viene **riattivato in automatico**. Le candidature non vengono mai cancellate da questa regola e gli annunci non vengono sospesi.
 Gli annunci oltre `closes_at` spariscono dalla lista e lo scheduler li chiude.
 
 Punteggio minimo dell'annuncio (`screening_threshold`, 0–100), scelto dal recruiter:
@@ -59,6 +59,7 @@ Se la connessione cade, riconnettendosi il server rimanda l'ultima domanda.
 | GET | `/recruiter/jobs` | → `Job[]` (i propri, tutti gli stati) |
 | GET | `/recruiter/jobs/{job_id}/ranking` | → `Ranking {job_id, top_m, entries: [{rank, application_id, pseudonym, status, screening_score, interview_score, final_score}]}` — **nessun dato personale** |
 | GET | `/recruiter/applications/{id}` | → `AnonymousApplicationDetail {pseudonym, status, anonymized_cv, screening, interview_evaluation, interview_transcript, live_interview_at, identity_visible_from, identity (null finché non è visibile), can_decide}` |
+| GET | `/recruiter/overdue` | → `[{application_id, job_id, job_title, pseudonym, waiting_since, days_late}]`: esiti in ritardo da più di 30 giorni |
 | GET | `/recruiter/applications/{id}/cv` | → PDF originale; 403 prima di 1 ora dal colloquio dal vivo (audit `original_cv_download`) |
 | POST | `/recruiter/applications/{id}/outcome` | `{decision: hired\|not_selected, feedback_text?}` → 204; `feedback_text` obbligatorio (≥ 10 caratteri) **solo** se `not_selected`; consentito da 1 ora prima del colloquio dal vivo |
 
@@ -70,8 +71,7 @@ Ogni chiamata del recruiter su un annuncio aggiorna `last_recruiter_activity_at`
 | GET | `/health` | tutti | `{"status":"ok"}` |
 | GET | `/system/clock` | tutti | ora simulata |
 | POST | `/system/clock/advance` | admin | `{days}`: sposta avanti l'orologio |
-| POST | `/system/scheduler/run` | admin | chiude gli annunci scaduti e applica la regola dei 30 giorni (sospende l'annuncio e **blocca il recruiter**) → `{closed_jobs, blocked_recruiters, suspended_jobs, expired_applications, notifications_sent}` |
+| POST | `/system/scheduler/run` | admin | chiude gli annunci scaduti e aggiorna le sospensioni dei recruiter → `{closed_jobs, blocked_recruiters, unblocked_recruiters}` |
 | GET | `/system/outbox` | admin | e-mail simulate inviate |
-| GET | `/system/blocked-recruiters` | admin | recruiter bloccati dalla regola anti-ghosting |
-| POST | `/system/users/{id}/unblock` | admin | sblocca un recruiter → 204 |
+| GET | `/system/blocked-recruiters` | admin | recruiter sospesi, con il numero di esiti in ritardo (sola lettura) |
 | GET | `/feed/jobs.xml` | tutti | feed XML schema.org/JobPosting (cross-posting simulato) |

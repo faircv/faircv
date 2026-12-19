@@ -98,38 +98,15 @@ def test_full_flow():
                       json={"decision": "not_selected"}).status_code == 422
 
 
-def test_ghosting_rule():
+def test_job_duration():
     with TestClient(app) as c:
-        db = SessionLocal()
-        admin = User(email="admin@test.it", full_name="Admin", role=Role.admin, password_hash=hash_password("password123"))
-        db.add(admin)
-        db.commit()
-        adm = create_token(admin.id, "admin")
-        db.close()
+        adm = _admin_token()
         rec = register(c, "rec2@test.it", "recruiter")
-        job = c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Frontend", "description": "React", "active_days": 90}).json()
         short = c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Breve", "description": "x", "active_days": 5}).json()
-        assert short["closes_at"]
-
-        assert c.post(f"{API}/system/scheduler/run", headers=auth(adm)).json()["suspended_jobs"] == []
+        assert short["closes_at"] and short["id"] in [j["id"] for j in c.get(f"{API}/jobs").json()]
         c.post(f"{API}/system/clock/advance", headers=auth(adm), json={"days": 6})
+        assert short["id"] not in [j["id"] for j in c.get(f"{API}/jobs").json()]
         assert short["id"] in c.post(f"{API}/system/scheduler/run", headers=auth(adm)).json()["closed_jobs"]
-
-        c.post(f"{API}/system/clock/advance", headers=auth(adm), json={"days": 25})
-        report = c.post(f"{API}/system/scheduler/run", headers=auth(adm)).json()
-        assert job["id"] in report["suspended_jobs"]
-        assert job["id"] not in [j["id"] for j in c.get(f"{API}/jobs").json()]
-
-        # Account del recruiter bloccato: non puo' pubblicare ne' modificare annunci.
-        me = c.get(f"{API}/auth/me", headers=auth(rec)).json()
-        assert me["blocked_at"] and me["id"] in report["blocked_recruiters"]
-        assert c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Nuovo", "description": "x"}).status_code == 403
-        assert c.patch(f"{API}/jobs/{job['id']}", headers=auth(rec), json={"title": "Modificato"}).status_code == 403
-        assert me["id"] in [u["id"] for u in c.get(f"{API}/system/blocked-recruiters", headers=auth(adm)).json()]
-
-        # L'admin lo sblocca.
-        assert c.post(f"{API}/system/users/{me['id']}/unblock", headers=auth(adm)).status_code == 204
-        assert c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Nuovo", "description": "x"}).status_code == 201
 
 
 def _admin_token() -> str:
@@ -142,12 +119,20 @@ def _admin_token() -> str:
     return token
 
 
-def test_expired_application_is_purged():
+def test_ghosting_suspends_recruiter_until_overdue_feedback_is_sent():
+    """Esito in ritardo da piu' di 30 giorni: recruiter sospeso, candidatura intatta; inviato l'esito, riattivato da solo."""
+    from datetime import UTC, datetime
+
+    def parse(v: str) -> datetime:
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=UTC)
+
     with TestClient(app) as c:
         adm = _admin_token()
         rec = register(c, "rec3@test.it", "recruiter")
         cand = register(c, "cand3@test.it", "candidate")
-        job = c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Data", "description": "x", "requirements": ["Python"]}).json()
+        job = c.post(f"{API}/jobs", headers=auth(rec), json={
+            "title": "Data", "description": "x", "requirements": ["Python"], "active_days": 365}).json()
         app_id = c.post(f"{API}/jobs/{job['id']}/applications", headers=auth(cand),
                         files={"cv": ("cv.pdf", make_pdf("Giulia Bianchi esperta Python"), "application/pdf")},
                         data={"ai_consent": "true"}).json()["id"]
@@ -158,17 +143,40 @@ def test_expired_application_is_purged():
             while msg["type"] == "question":
                 ws.send_json({"type": "answer", "content": "ok"})
                 msg = ws.receive_json()
+        live_at = parse(c.get(f"{API}/applications/{app_id}", headers=auth(cand)).json()["live_interview_at"])
+        now = parse(c.get(f"{API}/system/clock").json()["now"])
 
-        c.post(f"{API}/system/clock/advance", headers=auth(adm), json={"days": 31})
+        # Colloquio dal vivo fatto, esito non ancora inviato ma entro i 30 giorni: account attivo.
+        c.post(f"{API}/system/clock/advance", headers=auth(adm), json={"days": (live_at - now).days + 10})
+        assert c.get(f"{API}/auth/me", headers=auth(rec)).json()["blocked_at"] is None
+        assert c.get(f"{API}/recruiter/overdue", headers=auth(rec)).json() == []
+
+        # Oltre 30 giorni dal colloquio dal vivo: recruiter sospeso.
+        c.post(f"{API}/system/clock/advance", headers=auth(adm), json={"days": 25})
         report = c.post(f"{API}/system/scheduler/run", headers=auth(adm)).json()
-        assert app_id in report["expired_applications"]
+        me = c.get(f"{API}/auth/me", headers=auth(rec)).json()
+        assert me["id"] in report["blocked_recruiters"] and me["blocked_at"]
+        overdue = c.get(f"{API}/recruiter/overdue", headers=auth(rec)).json()
+        assert [o["application_id"] for o in overdue] == [app_id] and overdue[0]["days_late"] > 30
+        assert c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Nuovo", "description": "x"}).status_code == 403
+        assert c.patch(f"{API}/jobs/{job['id']}", headers=auth(rec), json={"title": "Modificato"}).status_code == 403
+        assert me["id"] in [u["id"] for u in c.get(f"{API}/system/blocked-recruiters", headers=auth(adm)).json()]
+
+        # La candidatura NON viene cancellata ne' fatta scadere.
         db = SessionLocal()
         from app.models import Application
         a = db.get(Application, uuid.UUID(app_id))
-        assert a.cv.encrypted_pdf is None and a.data_purged_at is not None
+        assert a.status.value == "live_interview" and a.cv.encrypted_pdf is not None and a.data_purged_at is None
         db.close()
+        assert job["id"] in [j["id"] for j in c.get(f"{API}/jobs").json()]  # annuncio non sospeso
+
+        # Inviato l'esito in ritardo: riattivato in automatico.
+        assert c.post(f"{API}/recruiter/applications/{app_id}/outcome", headers=auth(rec),
+                      json={"decision": "not_selected", "feedback_text": "Profilo valido ma cerchiamo piu' esperienza"}).status_code == 204
+        assert c.get(f"{API}/auth/me", headers=auth(rec)).json()["blocked_at"] is None
+        assert c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Nuovo", "description": "x"}).status_code == 201
         outbox = c.get(f"{API}/system/outbox", headers=auth(adm)).json()
-        assert any(n["kind"] == "application_expired" for n in outbox)
+        assert {"account_suspended", "account_reactivated"} <= {n["kind"] for n in outbox}
 
 
 def test_error_is_explained_and_retry(monkeypatch):
