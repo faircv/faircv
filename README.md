@@ -5,7 +5,7 @@ uno Screener AI e i candidati idonei fanno un colloquio in chat con un Interview
 graduatoria anonima; chi supera il colloquio AI ottiene in automatico un colloquio dal vivo, e nome e CV diventano visibili al recruiter solo 1 ora prima (log di audit). Regola anti-ghosting: un recruiter
 con esiti in ritardo da più di 30 giorni viene sospeso (non può pubblicare annunci) e si riattiva da solo appena li invia.
 
-Progetto 46 – Andrea, Santolo, Giuseppe, Felice.
+Progetto 46 – Giuseppe, Andrea, Santolo, Felice.
 
 ## Stack
 - **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2, PostgreSQL 16
@@ -70,16 +70,3 @@ Senza `GEMINI_API_KEY` il backend usa agenti finti (risposte `[FAKE]`): utile pe
 cd backend
 pytest
 ```
-
-## Divisione dei compiti
-| | Moduli |
-|---|---|
-| **Andrea** | `main.py`, `models.py`, `routers/auth.py`, `routers/jobs.py`, `services/scheduler.py`, `services/email.py`, feed XML |
-| **Santolo** | `agents/screener.py`, `agents/interviewer.py`, `agents/orchestrator.py`, `agents/gemini_client.py` |
-| **Giuseppe** | `agents/anonymizer.py` (affinare i 3 livelli), `services/storage.py`, cancellazione dati, `routers/recruiter.py` (svelamento + audit) |
-| **Felice** | `frontend/` (grafica, informativa AI completa, pagina annuncio) |
-
-## Regole del gruppo
-- Non caricare mai il file `.env` (contiene la chiave Gemini).
-- Un branch per funzionalità (`feature/screener`, `feature/chat-ui`...), poi pull request su `main`.
-- Se cambiate il contratto API, aggiornate insieme `backend/app/schemas.py`, `frontend/src/api/types.ts` e `docs/API.md`.
