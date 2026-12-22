@@ -1,4 +1,5 @@
-"""Gemini simulato: riprova se sovraccarico, passa all'altro modello, gestisce il livello di ragionamento."""
+"""Gemini simulato: sovraccarico, lentezza, JSON non valido, livello di ragionamento."""
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -23,35 +24,57 @@ def fake_gemini(monkeypatch):
             step = script.pop(0) if script else OK
             if isinstance(step, Exception):
                 raise step
+            if isinstance(step, float):
+                time.sleep(step)
+                step = OK
             return SimpleNamespace(text=step)
 
     monkeypatch.setattr(g, "_client", SimpleNamespace(models=Models()))
     monkeypatch.setattr(g, "_sleep", lambda s: None)
-    g._ThinkingState.unsupported.clear()
+    g._unsupported_thinking.clear()
     return calls, script
 
 
-def test_retries_when_overloaded(fake_gemini):
+def test_overloaded_model_falls_back_without_waiting(fake_gemini, monkeypatch):
     calls, script = fake_gemini
+    monkeypatch.setattr(g, "_sleep", lambda s: pytest.fail("non deve aspettare"))
     script += [errors.ServerError(503, OVERLOADED), errors.ServerError(503, OVERLOADED)]
     assert g.generate_json("s", "p", ScreenerOutput).score == 80
-    assert [m for m, _ in calls] == [get_settings().gemini_model] * 3
-
-
-def test_falls_back_to_other_model(fake_gemini):
-    calls, script = fake_gemini
-    script += [errors.ServerError(503, OVERLOADED)] * 4
-    assert g.generate_json("s", "p", ScreenerOutput, fast=True).score == 80
     s = get_settings()
-    assert [m for m, _ in calls] == [s.gemini_fast_model] * 4 + [s.gemini_model]
+    assert [m for m, _ in calls] == [s.gemini_fast_model, s.gemini_fast_backup_model, s.gemini_model]
 
 
-def test_unsupported_thinking_level(fake_gemini):
+def test_gives_up_after_all_attempts(fake_gemini):
     calls, script = fake_gemini
-    script += [errors.ClientError(400, {"error": {"message": "thinking_level is not supported", "status": "INVALID_ARGUMENT"}})]
+    script += [errors.ServerError(503, OVERLOADED)] * 9
+    with pytest.raises(errors.ServerError):
+        g.generate_json("s", "p", ScreenerOutput)
+    assert len(calls) == 9
+
+
+def test_slow_request_is_overtaken_by_a_parallel_one(fake_gemini, monkeypatch):
+    calls, script = fake_gemini
+    monkeypatch.setattr(g, "HEDGE_SECONDS", 0.1)
+    script += [2.0]  # la prima richiesta impiega 2 secondi, la seconda e' immediata
+    t0 = time.perf_counter()
+    assert g.generate_json("s", "p", ScreenerOutput).score == 80
+    assert time.perf_counter() - t0 < 1 and len(calls) == 2
+
+
+def test_invalid_json_is_retried(fake_gemini):
+    calls, script = fake_gemini
+    script += ['{"score": 500}']
+    assert g.generate_json("s", "p", ScreenerOutput).score == 80
+    assert len(calls) == 2
+
+
+def test_unsupported_thinking_level(fake_gemini, monkeypatch):
+    calls, script = fake_gemini
+    monkeypatch.setattr(get_settings(), "gemini_thinking_level", "minimal")
+    script += [errors.ClientError(400, {"error": {"message": "Thinking level MINIMAL is not supported", "status": "INVALID_ARGUMENT"}})]
     g.generate_json("s", "p", ScreenerOutput)
     g.generate_json("s", "p", ScreenerOutput)
-    assert calls[0][1] is not None and calls[1][1] is None and calls[2][1] is None
+    assert [t.thinking_level.value.lower() for _, t in calls] == ["minimal", "low", "low"]
 
 
 def test_non_transient_error_is_raised(fake_gemini):

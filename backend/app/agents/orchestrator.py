@@ -9,7 +9,6 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..db import SessionLocal
 from ..models import (
     Application,
@@ -25,6 +24,7 @@ from ..services import audit, clock, email, live_interview, pdf, storage
 from ..services.scheduler import purge_personal_data
 from . import registry
 from .contracts import AnonymizerInput, InterviewEvaluation, JobContext, ScreenerInput
+from .interview_plan import LEVELS
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +71,8 @@ def process_application(application_id: uuid.UUID, db: Session | None = None) ->
         t0 = time.perf_counter()
         raw = pdf.extract_text(storage.decrypt(app.cv.encrypted_pdf))
         anon = registry.anonymizer().run(
-            AnonymizerInput(raw_text=raw, keep_terms=app.job.requirements + app.job.nice_to_have)
+            AnonymizerInput(raw_text=raw, keep_terms=app.job.requirements + app.job.nice_to_have,
+                            known_names=[app.candidate.full_name])
         )
         app.cv.anonymized_text = anon.anonymized_text
         app.cv.anonymization_report = anon.model_dump()
@@ -104,7 +105,7 @@ def process_application(application_id: uuid.UUID, db: Session | None = None) ->
         job = app.job
         if passed:
             app.status = ApplicationStatus.interview_pending
-            db.add(InterviewSession(application_id=app.id, max_questions=get_settings().interview_max_questions))
+            db.add(InterviewSession(application_id=app.id, max_questions=len(LEVELS)))
             email.send(db, app.candidate_id, "interview_invite", f"Colloquio per {job.title}",
                        "La tua candidatura ha superato lo screening. Accedi a FairCV per il colloquio in chat.")
         else:

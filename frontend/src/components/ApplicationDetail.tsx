@@ -2,6 +2,16 @@ import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { AnonymousApplicationDetail } from "../api/types";
 
+export const STATI: Record<string, string> = {
+  interview_pending: "Colloquio AI da fare",
+  interview_in_progress: "Colloquio AI in corso",
+  interview_done: "In attesa di esito",
+  live_interview: "Colloquio dal vivo fissato",
+  revealed: "In attesa di esito",
+  hired: "Assunto",
+  not_selected: "Scartato",
+};
+
 const fmt = (iso: string) =>
   new Date(iso).toLocaleString("it-IT", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -21,8 +31,8 @@ export default function ApplicationDetail({ appId, onChange }: { appId: string; 
     setError("");
     try {
       await api.outcome(appId, decision, feedback.trim() || null);
-      load();
       onChange();
+      load();
     } catch (err) {
       setError((err as Error).message);
     }
@@ -34,7 +44,7 @@ export default function ApplicationDetail({ appId, onChange }: { appId: string; 
 
   return (
     <div className="detail">
-      <h4>{d.identity ? `${d.identity.full_name} (${d.identity.email})` : d.pseudonym} — {d.status}</h4>
+      <h4>{d.identity ? `${d.identity.full_name} (${d.identity.email})` : d.pseudonym} — {STATI[d.status] ?? d.status}</h4>
 
       {d.live_interview_at && (
         <div className="live">
@@ -60,7 +70,12 @@ export default function ApplicationDetail({ appId, onChange }: { appId: string; 
       <details><summary>CV anonimizzato</summary><pre className="cv">{d.anonymized_cv}</pre></details>
       {d.interview_transcript.length > 0 && (
         <details><summary>Trascrizione del colloquio AI</summary>
-          <div className="chat">{d.interview_transcript.map((m, i) => <div key={i} className={`bubble ${m.sender}`}>{m.content}</div>)}</div>
+          <div className="chat">{d.interview_transcript.map((m, i) => (
+            <div key={i} className={`bubble ${m.sender}`}>
+              {m.content || <i>Nessuna risposta entro il tempo</i>}
+              {m.feedback && <div className="note"><b>{m.score}/100</b> {m.feedback}</div>}
+            </div>
+          ))}</div>
         </details>
       )}
 

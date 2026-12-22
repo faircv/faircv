@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .agents import registry
 from .config import get_settings
 from .db import SessionLocal, init_db
 from .routers import applications, auth, interview, jobs, recruiter, system
@@ -41,6 +42,11 @@ async def lifespan(_: FastAPI):
     from .agents.anonymizer import _nlp
 
     await asyncio.to_thread(_nlp)
+    # Anche il client Gemini si prepara all'avvio: importarlo richiede qualche secondo.
+    if not registry.use_fakes():
+        from .agents.gemini_client import client
+
+        await asyncio.to_thread(client)
     interval = get_settings().scheduler_interval_seconds
     task = asyncio.create_task(_scheduler_loop(interval)) if interval > 0 else None
     yield

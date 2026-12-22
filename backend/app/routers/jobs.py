@@ -34,7 +34,7 @@ def get_job(job_id: uuid.UUID, db: Session = Depends(get_db)):
 
 
 def ensure_not_blocked(db: Session, user: User) -> None:
-    """Un recruiter sospeso (esiti in ritardo da piu' di 30 giorni) non puo' pubblicare ne' modificare annunci."""
+    """Un recruiter sospeso (esiti in ritardo da piu' di 30 giorni) puo' solo inviare quegli esiti."""
     ghosting.refresh(db, user)
     db.commit()
     if user.blocked_at is not None:

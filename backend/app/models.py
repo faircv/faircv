@@ -14,7 +14,7 @@ Le tabelle seguono i casi d'uso della SRS:
 """
 import enum
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
@@ -217,7 +217,16 @@ class InterviewMessage(Base):
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interview_sessions.id"), index=True)
     sender: Mapped[MessageSender] = mapped_column(_enum(MessageSender))
     content: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = _created()
+    # Solo domande: livello di difficolta' (1-5), secondi per rispondere e scadenza (ora reale, non simulata)
+    level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Solo risposte: punteggio (visibile al recruiter) e commento dell'AI (visibile anche al candidato)
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now()
+    )
 
     session: Mapped[InterviewSession] = relationship(back_populates="messages")
 

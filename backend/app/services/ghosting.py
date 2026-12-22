@@ -4,7 +4,7 @@ Un recruiter viene SOSPESO quando ha almeno un esito (feedback) in ritardo da pi
 - per i colloqui dal vivo il conto parte dalla data del colloquio dal vivo;
 - per le candidature delle versioni precedenti (colloquio AI concluso) dall'ultimo aggiornamento.
 
-Da sospeso non puo' pubblicare ne' modificare annunci, ma puo' (e deve) inviare gli esiti.
+Da sospeso non puo' usare il sito (annunci, graduatorie, nuovi candidati): puo' solo inviare gli esiti in ritardo.
 Appena non ha piu' esiti in ritardo viene SBLOCCATO IN AUTOMATICO.
 Le candidature non vengono mai cancellate o fatte scadere da questa regola.
 

@@ -44,6 +44,11 @@ CREATE TABLE public.interview_messages (
     session_id uuid NOT NULL,
     sender character varying(32) NOT NULL,
     content text NOT NULL,
+    level integer,
+    seconds integer,
+    expires_at timestamp with time zone,
+    score integer,
+    feedback text,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 

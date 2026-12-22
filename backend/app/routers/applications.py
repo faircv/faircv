@@ -29,7 +29,8 @@ def to_out(app: Application) -> ApplicationOut:
         feedback = app.error_detail
     return ApplicationOut(id=app.id, job_id=app.job_id, job_title=app.job.title, pseudonym=app.pseudonym,
                           status=app.status, created_at=app.created_at, updated_at=app.updated_at, feedback=feedback,
-                          live_interview_at=app.live_interview_at)
+                          live_interview_at=app.live_interview_at,
+                          interview_feedback=bool(app.interview and app.interview.evaluation))
 
 
 def own_application(application_id: uuid.UUID, db: Session, user: User) -> Application:

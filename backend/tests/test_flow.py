@@ -28,6 +28,18 @@ def register(c: TestClient, email: str, role: str) -> str:
     return r.json()["access_token"]
 
 
+def do_interview(c: TestClient, app_id: str, token: str, answer: str = "Risposta di prova") -> list[dict]:
+    """Risponde a tutte le domande e ritorna i messaggi ricevuti dal server."""
+    seen = []
+    with c.websocket_connect(f"{API}/ws/interview/{app_id}?token={token}") as ws:
+        while not seen or seen[-1]["type"] != "completed":
+            seen.append(ws.receive_json())
+            assert seen[-1]["type"] != "error", seen[-1]
+            if seen[-1]["type"] == "question":
+                ws.send_json({"type": "answer", "question_id": seen[-1]["id"], "content": answer})
+    return seen
+
+
 def test_full_flow():
     with TestClient(app) as c:
         assert c.get(f"{API}/health").json() == {"status": "ok"}
@@ -52,12 +64,7 @@ def test_full_flow():
         assert "mario@rossi.it" not in detail["anonymized_cv"] and "[EMAIL]" in detail["anonymized_cv"]
         assert detail["screening"]["score"] == 100
 
-        with c.websocket_connect(f"{API}/ws/interview/{app_id}?token={cand}") as ws:
-            msg = ws.receive_json()
-            while msg["type"] == "question":
-                ws.send_json({"type": "answer", "content": "Risposta di prova"})
-                msg = ws.receive_json()
-            assert msg["type"] == "completed"
+        do_interview(c, app_id, cand, "Risposta di prova")
 
         ranking = c.get(f"{API}/recruiter/jobs/{job['id']}/ranking", headers=auth(rec)).json()
         assert ranking["entries"][0]["application_id"] == app_id
@@ -138,11 +145,7 @@ def test_ghosting_suspends_recruiter_until_overdue_feedback_is_sent():
                         data={"ai_consent": "true"}).json()["id"]
         detail = c.get(f"{API}/recruiter/applications/{app_id}", headers=auth(rec)).json()
         assert "Giulia Bianchi" not in detail["anonymized_cv"] and "Python" in detail["anonymized_cv"]
-        with c.websocket_connect(f"{API}/ws/interview/{app_id}?token={cand}") as ws:
-            msg = ws.receive_json()
-            while msg["type"] == "question":
-                ws.send_json({"type": "answer", "content": "ok"})
-                msg = ws.receive_json()
+        do_interview(c, app_id, cand, "ok")
         live_at = parse(c.get(f"{API}/applications/{app_id}", headers=auth(cand)).json()["live_interview_at"])
         now = parse(c.get(f"{API}/system/clock").json()["now"])
 
@@ -160,6 +163,15 @@ def test_ghosting_suspends_recruiter_until_overdue_feedback_is_sent():
         assert [o["application_id"] for o in overdue] == [app_id] and overdue[0]["days_late"] > 30
         assert c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Nuovo", "description": "x"}).status_code == 403
         assert c.patch(f"{API}/jobs/{job['id']}", headers=auth(rec), json={"title": "Modificato"}).status_code == 403
+        # Da sospeso non vede annunci, graduatorie e altri candidati: solo la candidatura in ritardo.
+        assert c.get(f"{API}/recruiter/jobs", headers=auth(rec)).status_code == 403
+        assert c.get(f"{API}/recruiter/jobs/{job['id']}/ranking", headers=auth(rec)).status_code == 403
+        assert c.get(f"{API}/recruiter/applications/{app_id}", headers=auth(rec)).status_code == 200
+        other = register(c, "cand3b@test.it", "candidate")
+        new_id = c.post(f"{API}/jobs/{job['id']}/applications", headers=auth(other),
+                        files={"cv": ("cv.pdf", make_pdf("esperto Python"), "application/pdf")},
+                        data={"ai_consent": "true"}).json()["id"]
+        assert c.get(f"{API}/recruiter/applications/{new_id}", headers=auth(rec)).status_code == 403
         assert me["id"] in [u["id"] for u in c.get(f"{API}/system/blocked-recruiters", headers=auth(adm)).json()]
 
         # La candidatura NON viene cancellata ne' fatta scadere.
@@ -174,6 +186,7 @@ def test_ghosting_suspends_recruiter_until_overdue_feedback_is_sent():
         assert c.post(f"{API}/recruiter/applications/{app_id}/outcome", headers=auth(rec),
                       json={"decision": "not_selected", "feedback_text": "Profilo valido ma cerchiamo piu' esperienza"}).status_code == 204
         assert c.get(f"{API}/auth/me", headers=auth(rec)).json()["blocked_at"] is None
+        assert c.get(f"{API}/recruiter/jobs", headers=auth(rec)).status_code == 200
         assert c.post(f"{API}/jobs", headers=auth(rec), json={"title": "Nuovo", "description": "x"}).status_code == 201
         outbox = c.get(f"{API}/system/outbox", headers=auth(adm)).json()
         assert {"account_suspended", "account_reactivated"} <= {n["kind"] for n in outbox}
@@ -226,11 +239,7 @@ def test_minimum_score_auto_rejects():
             return cand, c.get(f"{API}/applications/{r.json()['id']}", headers=auth(cand)).json()
 
         def interview(cand: str, app_id: str, answer: str) -> None:
-            with c.websocket_connect(f"{API}/ws/interview/{app_id}?token={cand}") as ws:
-                msg = ws.receive_json()
-                while msg["type"] == "question":
-                    ws.send_json({"type": "answer", "content": answer})
-                    msg = ws.receive_json()
+            do_interview(c, app_id, cand, answer)
 
         # 1) Screening: lo Screener finto da' 25 punti per requisito trovato -> 25 < 50: scartato subito.
         _, a = apply("s1@test.it", "esperto Python")

@@ -13,10 +13,13 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://faircv:faircv@localhost:5432/faircv"
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"  # screening e valutazione finale del colloquio
-    gemini_fast_model: str = "gemini-3.5-flash-lite"  # anonimizzazione e domande del colloquio
+    gemini_fast_model: str = "gemini-3.5-flash-lite"  # modello usato da tutti gli agenti
+    # Riserve, usate in quest'ordine solo se il modello veloce e' lento o sovraccarico
+    gemini_fast_backup_model: str = "gemini-3.1-flash-lite"
+    gemini_model: str = "gemini-3.8-flash"
     gemini_thinking_level: str = "low"  # minimal / low / medium / high; vuoto = predefinito del modello
-    interview_max_questions: int = 4
+    # Secondi per rispondere alle 5 domande del colloquio, dalla piu' facile alla piu' difficile
+    interview_answer_seconds: str = "90,120,150,180,210"
     live_interview_min_days: int = 2  # il colloquio dal vivo si fissa almeno N giorni dopo il colloquio AI
     live_interview_hours: str = "9-17"  # fascia oraria dei colloqui dal vivo (ora italiana), slot da 1 ora
     reveal_hours_before: int = 1  # identita' e CV visibili al recruiter N ore prima del colloquio dal vivo

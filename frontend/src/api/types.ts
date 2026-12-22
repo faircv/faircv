@@ -27,10 +27,22 @@ export interface Application {
   id: string; job_id: string; job_title: string; pseudonym: string;
   status: ApplicationStatus; created_at: string; updated_at: string; feedback: string | null;
   live_interview_at: string | null;
+  interview_feedback: boolean; // c'e' un feedback del colloquio AI da leggere
 }
 
-export interface InterviewMessage { sender: "interviewer" | "candidate"; content: string; created_at: string }
-export interface Interview { status: "open" | "completed" | "abandoned"; max_questions: number; messages: InterviewMessage[] }
+export interface InterviewMessage {
+  sender: "interviewer" | "candidate";
+  content: string; // vuoto = nessuna risposta entro il tempo
+  created_at: string;
+  level: number | null; // domande: difficolta' 1-5
+  feedback: string | null; // risposte: commento dell'AI
+  score?: number | null; // risposte: solo per il recruiter
+}
+export interface CandidateEvaluation { candidate_feedback: string; strengths: string[]; weaknesses: string[] }
+export interface Interview {
+  status: "open" | "completed" | "abandoned"; max_questions: number; messages: InterviewMessage[];
+  evaluation: CandidateEvaluation | null;
+}
 
 export interface RankingEntry {
   rank: number; application_id: string; pseudonym: string; status: ApplicationStatus;
@@ -56,10 +68,13 @@ export interface RevealOut { application_id: string; full_name: string; email: s
 
 // Messaggi WebSocket del colloquio
 export type WsServerMsg =
-  | { type: "question"; content: string }
-  | { type: "completed"; content: string }
-  | { type: "error"; detail: string };
-export type WsClientMsg = { type: "answer"; content: string };
+  | { type: "history"; messages: InterviewMessage[]; total: number }
+  | { type: "thinking"; final: boolean }
+  | { type: "feedback"; content: string }
+  | { type: "question"; id: string; content: string; number: number; total: number; label: string; seconds: number; seconds_left: number }
+  | { type: "completed"; content: string; interview: Interview }
+  | { type: "error"; detail: string; retry: boolean };
+export type WsClientMsg = { type: "answer"; question_id: string; content: string };
 
 export interface Clock { now: string; offset_days: number }
 export interface SchedulerReport { closed_jobs: string[]; blocked_recruiters: string[]; unblocked_recruiters: string[] }

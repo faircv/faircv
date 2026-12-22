@@ -107,19 +107,37 @@ class ApplicationOut(ORM):
     updated_at: datetime
     feedback: str | None = None  # feedback dello Screener o esito finale
     live_interview_at: datetime | None = None  # data del colloquio dal vivo, se fissato
+    interview_feedback: bool = False  # True se c'e' un feedback del colloquio AI da leggere
 
 
 # ---------- Colloquio ----------
 class InterviewMessageOut(ORM):
     sender: MessageSender
-    content: str
+    content: str  # vuoto = nessuna risposta entro il tempo
     created_at: datetime
+    level: int | None = None  # domande: difficolta' 1-5
+    feedback: str | None = None  # risposte: commento dell'AI
 
 
 class InterviewOut(ORM):
     status: InterviewStatus
     max_questions: int
     messages: list[InterviewMessageOut]
+    evaluation: "CandidateEvaluation | None" = None  # a colloquio concluso
+
+
+class CandidateEvaluation(BaseModel):
+    """Parte della valutazione mostrata al candidato: niente punteggi ne' note per il recruiter."""
+
+    candidate_feedback: str = ""
+    strengths: list[str] = []
+    weaknesses: list[str] = []
+
+
+class ScoredMessageOut(InterviewMessageOut):
+    """Come InterviewMessageOut, con il punteggio della risposta (solo per il recruiter)."""
+
+    score: int | None = None
 
 
 # ---------- Vista recruiter (anonima) ----------
@@ -155,7 +173,7 @@ class AnonymousApplicationDetail(BaseModel):
     anonymized_cv: str | None
     screening: ScreeningOut | None
     interview_evaluation: dict | None
-    interview_transcript: list[InterviewMessageOut]
+    interview_transcript: list[ScoredMessageOut]
     live_interview_at: datetime | None = None
     identity_visible_from: datetime | None = None  # 1 ora prima del colloquio dal vivo
     identity: "RevealOut | None" = None  # nome ed e-mail, solo da identity_visible_from in poi
@@ -219,6 +237,7 @@ class NotificationOut(ORM):
 
 
 TokenOut.model_rebuild()
+InterviewOut.model_rebuild()
 AnonymousApplicationDetail.model_rebuild()
 
 

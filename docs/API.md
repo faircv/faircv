@@ -24,7 +24,7 @@ I tipi TypeScript corrispondenti sono in `frontend/src/api/types.ts`; i modelli 
 | POST | `/jobs` | recruiter | `JobIn {title, description, requirements[], nice_to_have[], location?, contract_type?, top_m, screening_threshold, active_days (giorni di attività, default 30)}` → `Job` |
 | PATCH | `/jobs/{job_id}` | recruiter proprietario | campi di `JobIn` + `status` → `Job` (`active_days` prolunga da oggi) |
 
-**Regola anti-ghosting:** un recruiter con almeno un esito in ritardo da più di 30 giorni (dalla data del colloquio dal vivo) è **sospeso**: riceve 403 su POST e PATCH degli annunci, ma può inviare gli esiti. Appena non ha più esiti in ritardo viene **riattivato in automatico**. Le candidature non vengono mai cancellate da questa regola e gli annunci non vengono sospesi.
+**Regola anti-ghosting:** un recruiter con almeno un esito in ritardo da più di 30 giorni (dalla data del colloquio dal vivo) è **sospeso**: riceve 403 su annunci, graduatorie e candidature, tranne quelle in ritardo, a cui deve rispondere. Il frontend mostra solo la schermata per inviare gli esiti. Appena non ha più esiti in ritardo viene **riattivato in automatico**. Le candidature non vengono mai cancellate da questa regola e gli annunci non vengono sospesi.
 Gli annunci oltre `closes_at` spariscono dalla lista e lo scheduler li chiude.
 
 Punteggio minimo dell'annuncio (`screening_threshold`, 0–100), scelto dal recruiter:
@@ -37,8 +37,8 @@ Punteggio minimo dell'annuncio (`screening_threshold`, 0–100), scelto dal recr
 |---|---|---|
 | POST | `/jobs/{job_id}/applications` | **multipart**: `cv` (PDF ≤ 5 MB), `ai_consent=true` → `Application` (poi la pipeline parte in background) |
 | GET | `/me/applications` | → `Application[]` |
-| GET | `/applications/{id}` | → `Application {id, job_id, job_title, pseudonym, status, created_at, updated_at, feedback}` (con `status = error`, `feedback` contiene il motivo) |
-| GET | `/applications/{id}/interview` | → `Interview {status, max_questions, messages[]}` |
+| GET | `/applications/{id}` | → `Application {id, job_id, job_title, pseudonym, status, created_at, updated_at, feedback, live_interview_at, interview_feedback}` (con `status = error`, `feedback` contiene il motivo) |
+| GET | `/applications/{id}/interview` | → `Interview {status, max_questions, messages[], evaluation}`, senza punteggi |
 | POST | `/applications/{id}/retry` | solo se `status = error`: rilancia l'analisi → `Application` |
 
 ## Colloquio (WebSocket)
@@ -46,12 +46,16 @@ Punteggio minimo dell'annuncio (`screening_threshold`, 0–100), scelto dal recr
 
 | Direzione | Messaggio |
 |---|---|
-| server → client | `{"type":"question","content":"..."}` |
-| client → server | `{"type":"answer","content":"..."}` |
-| server → client | `{"type":"completed","content":"messaggio di chiusura"}` (poi chiude) |
-| server → client | `{"type":"error","detail":"..."}` |
+| server → client | `{"type":"history","messages":[...],"total":5}`: a ogni connessione, i messaggi già scambiati |
+| server → client | `{"type":"thinking","final":false}`: l'Interviewer sta lavorando (`final`: sta preparando il feedback finale) |
+| server → client | `{"type":"feedback","content":"..."}`: commento all'ultima risposta |
+| server → client | `{"type":"question","id","content","number","total","label","seconds","seconds_left"}` |
+| client → server | `{"type":"answer","question_id":"...","content":"..."}` |
+| server → client | `{"type":"completed","content":"messaggio di chiusura","interview":{...}}` (poi chiude) |
+| server → client | `{"type":"error","detail":"...","retry":true}` (`retry`: riconnettendosi il colloquio riprende) |
 
-Se la connessione cade, riconnettendosi il server rimanda l'ultima domanda.
+**Timer:** la scadenza è salvata nel database insieme alla domanda, quindi ricaricare la pagina non fa ripartire il tempo.
+Allo scadere il browser invia ciò che è stato scritto; se non arriva nulla entro 5 secondi il server registra una risposta vuota (0 punti) e va avanti.
 
 ## Recruiter
 | Metodo | Percorso | Body → Risposta |

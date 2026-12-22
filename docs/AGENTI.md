@@ -11,13 +11,18 @@ CV PDF --(PyMuPDF)--> testo --> Anonymizer --> Screener --+--> score < soglia: r
 L'orchestratore (`agents/orchestrator.py`) parte in background dopo l'upload del CV.
 
 ## Anonymizer (Giuseppe)
-- **Input** `AnonymizerInput { raw_text, keep_terms }` (`keep_terms` = requisiti dell'annuncio, che non vengono mai oscurati)
+- **Input** `AnonymizerInput { raw_text, keep_terms, known_names }` (`keep_terms` = requisiti dell'annuncio, mai oscurati; `known_names` = nome del candidato, noto dalla registrazione)
 - **Output** `AnonymizerOutput { anonymized_text, removed: [{type, count}], levels_applied: ["regex","spacy","llm"] }`
-- Sostituisce i dati personali con segnaposto: `[PERSON]`, `[EMAIL]`, `[PHONE]`, `[ADDRESS]`, `[DATE_OF_BIRTH]`, `[URL]`, `[OTHER]`.
-- Livello 1, regex: e-mail, telefoni, URL, codice fiscale, date di nascita ed età.
-- Livello 2, spaCy `it_core_news_sm`: persone (solo nome + cognome, per evitare falsi positivi come "Esperienza") e luoghi.
-- Livello 3, Gemini: segnala gli indizi rimasti (genere, nazionalità, stato civile...). **Non riscrive il CV**: restituisce
-  i frammenti esatti da oscurare e li sostituiamo noi, quindi il modello non può alterare o inventare contenuti.
+- Sostituisce i dati personali con segnaposto: `[PERSON]`, `[EMAIL]`, `[PHONE]`, `[ADDRESS]`, `[DATE_OF_BIRTH]`, `[NATIONALITY]`, `[URL]`, `[OTHER]`.
+- Livello 1, regole: nome del candidato, e-mail, telefoni, URL, codice fiscale, vie e CAP, capoluoghi e comuni grandi
+  (`anonymizer_data.py`), data e luogo di nascita, età, nazionalità, stato civile. Le parole che rivelano il genere
+  diventano neutre ("Laureata" → "Laureato/a") e "madrelingua" diventa "C2", così l'informazione utile resta.
+- Livello 2, spaCy `it_core_news_sm`: altri nomi di persona (es. referenze), accettati solo se contengono un nome di
+  battesimo, perché il modello piccolo scambia per nomi anche "Data Analyst" o "NumPy".
+- Livello 3, Gemini: segnala gli indizi rimasti (piccoli comuni, figli, salute, religione...). **Non riscrive il CV**:
+  restituisce i frammenti esatti da oscurare e li sostituiamo noi, quindi non può alterare o inventare contenuti.
+- Restano leggibili competenze, lingue, titoli di studio, atenei, aziende e date di lavoro, che servono alla valutazione.
+- Limiti: un CV scritto in modo insolito può contenere indizi non riconosciuti (es. un piccolo comune accanto a un'azienda).
 - Se spaCy o la chiave Gemini mancano, il livello viene saltato e non compare in `levels_applied`.
 
 ## Screener (Santolo)
@@ -26,22 +31,34 @@ L'orchestratore (`agents/orchestrator.py`) parte in background dopo l'upload del
 - La decisione pass/reject la prende l'orchestratore confrontando `score` con `screening_threshold` dell'annuncio.
 
 ## Interviewer (Santolo)
-- **Input** `InterviewerInput { job, anonymized_cv, history: [{sender, content}], max_questions }`
-- **Output** `InterviewerOutput { message, is_final, evaluation?: {score, strengths, weaknesses, summary, candidate_feedback} }`
-- A fine colloquio: punteggio finale = 40% screening + 60% colloquio. Se è sotto il punteggio minimo dell'annuncio il candidato è scartato in automatico e riceve `candidate_feedback`.
-- Una domanda per turno; dopo `max_questions` domande (default 5) chiude con `is_final=true` e la valutazione.
+- **Input** `InterviewerInput { job, anonymized_cv, history: [{sender, content, score?, feedback?}], max_questions }`
+- **Output** `InterviewerOutput { message, is_final, review?: {score, feedback}, evaluation?: {score, strengths, weaknesses, summary, candidate_feedback} }`
+- 5 domande a difficoltà crescente, definite in `agents/interview_plan.py`:
+
+| # | Livello | Peso | Tempo |
+|---|---|---|---|
+| 1 | Per iniziare (generale, motivazione) | 10% | 1:30 |
+| 2 | Attitudini utili al ruolo (lavoro in team solo se l'annuncio lo richiede) | 15% | 2:00 |
+| 3 | Competenze di base | 20% | 2:30 |
+| 4 | Approfondimento su un'esperienza del CV | 25% | 3:00 |
+| 5 | Caso pratico | 30% | 3:30 |
+
+- A ogni turno **una sola richiesta** valuta l'ultima risposta (`review`) e scrive la domanda successiva. A fine colloquio
+  resta da valutare solo l'ultima risposta, quindi la chiusura dura quanto una domanda normale.
+- Punteggio del colloquio = media pesata delle 5 risposte, calcolata dal codice; una risposta non arrivata in tempo vale 0.
+- Punteggio finale = 40% screening + 60% colloquio. Se è sotto il punteggio minimo dell'annuncio il candidato è scartato in automatico e riceve `candidate_feedback`.
+- Il candidato vede i commenti ma non i punteggi; il recruiter vede entrambi.
 
 ## Gemini
-`agents/gemini_client.py` → `generate_json(system, prompt, Schema)`: chiede a Gemini un JSON conforme
-allo schema Pydantic (structured output), lo valida e riprova fino a 2 volte se non è valido.
-Due modelli, configurabili nel `.env`:
-- `GEMINI_MODEL` (default `gemini-3.8-flash`): screening e valutazione finale del colloquio;
-- `GEMINI_FAST_MODEL` (default `gemini-3.5-flash-lite`): livello 3 dell'anonimizzazione e domande del colloquio.
+`agents/gemini_client.py` → `generate_json(system, prompt, Schema)`: chiede a Gemini un JSON conforme allo schema Pydantic
+(structured output) e ritorna la prima risposta valida.
+- Tutti gli agenti usano `GEMINI_FAST_MODEL`, così i candidati sono valutati di norma dallo stesso modello.
+- Se una richiesta non risponde entro 3 secondi ne parte un'altra in parallelo con il modello di riserva
+  (`GEMINI_FAST_BACKUP_MODEL`, poi `GEMINI_MODEL`) e vince la prima risposta valida.
+- Se un modello è sovraccarico (503) o ha finito le richieste (429) si passa subito al successivo, fino a 3 giri.
 
-`GEMINI_THINKING_LEVEL` (default `low`) limita il ragionamento interno del modello, che è la causa principale
-dei tempi lunghi; se un modello non accetta il livello, si usa quello predefinito. Il backend scrive nel log la durata
-di ogni chiamata e di ogni fase (`anonimizzazione Xs, screening Ys`), utile per la verifica dei requisiti sui tempi.
-Il numero di domande del colloquio è `INTERVIEW_MAX_QUESTIONS` (default 4).
+`GEMINI_THINKING_LEVEL` (default `low`) limita il ragionamento interno; se un modello non accetta il livello si usa quello
+predefinito. Il backend scrive nel log la durata di ogni chiamata e di ogni fase (`anonimizzazione Xs, screening Ys`).
 
 ## Modalità senza chiave
 Se `GEMINI_API_KEY` è vuota, `agents/registry.py` usa agenti finti (`agents/fakes.py`) con risposte

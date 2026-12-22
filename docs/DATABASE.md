@@ -27,7 +27,7 @@ erDiagram
 | `cv_documents` | CV | `encrypted_pdf` (Fernet, diventa NULL quando si cancellano i dati), `anonymized_text`, `anonymization_report` |
 | `screening_results` | Output dello Screener | `score`, `decision` = pass / reject, `matched_requirements`, `missing_requirements`, `rationale`, `candidate_feedback`, `model_name` |
 | `interview_sessions` | Colloquio | `status` = open / completed / abandoned, `max_questions`, `evaluation` (JSON), `score` |
-| `interview_messages` | Chat | `sender` = interviewer / candidate, `content` |
+| `interview_messages` | Chat | `sender` = interviewer / candidate, `content`; per le domande `level` (1-5), `seconds`, `expires_at` (scadenza del timer); per le risposte `score` e `feedback` dell'AI |
 | `outcomes` | Esito finale | `decision` = hired / not_selected, `feedback_text` (obbligatorio solo se negativo), `decided_by` (NULL = scarto automatico) |
 | `audit_logs` | Log di audit | `action` (es. `identity_auto_reveal`, `original_cv_download`, `live_interview_scheduled`, `recruiter_blocked`, `outcome_set`, `auto_not_selected`), `details` (JSON) |
 | `notifications` | E-mail simulate | `kind`, `subject`, `body`, `sent_at` |

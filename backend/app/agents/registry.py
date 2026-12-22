@@ -30,4 +30,4 @@ def interviewer() -> Interviewer:
 
 
 def model_name() -> str:
-    return "fake" if use_fakes() else get_settings().gemini_model
+    return "fake" if use_fakes() else get_settings().gemini_fast_model

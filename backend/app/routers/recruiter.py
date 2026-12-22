@@ -10,17 +10,17 @@ from ..deps import require_role
 from ..models import Application, ApplicationStatus, JobPosting, Outcome, OutcomeDecision, Role, User
 from ..schemas import (
     AnonymousApplicationDetail,
-    InterviewMessageOut,
     JobOut,
     OutcomeIn,
     OverdueOut,
     RankingEntry,
     RankingOut,
     RevealOut,
+    ScoredMessageOut,
     ScreeningOut,
 )
 from ..services import audit, clock, email, ghosting, live_interview, storage
-from .jobs import own_job
+from .jobs import ensure_not_blocked, own_job
 
 router = APIRouter(prefix="/recruiter", tags=["recruiter"])
 recruiter_only = require_role(Role.recruiter, Role.admin)
@@ -32,6 +32,8 @@ def own_app(application_id: uuid.UUID, db: Session, user: User) -> Application:
     if not app:
         raise HTTPException(404, "Candidatura non trovata")
     own_job(app.job_id, db, user)
+    if app.id not in {a.id for a in ghosting.overdue_applications(db, user.id)}:
+        ensure_not_blocked(db, user)  # da sospeso si aprono solo le candidature in ritardo
     return app
 
 
@@ -42,12 +44,14 @@ def touch(db: Session, job: JobPosting) -> None:
 
 @router.get("/jobs", response_model=list[JobOut])
 def my_jobs(db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
+    ensure_not_blocked(db, user)
     return db.scalars(select(JobPosting).where(JobPosting.recruiter_id == user.id).order_by(JobPosting.created_at.desc())).all()
 
 
 @router.get("/jobs/{job_id}/ranking", response_model=RankingOut)
 def ranking(job_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(recruiter_only)):
     """Graduatoria anonima Top M: niente nomi, solo pseudonimi e punteggi."""
+    ensure_not_blocked(db, user)
     job = own_job(job_id, db, user)
     apps = [a for a in job.applications if a.status not in EXCLUDED and a.screening_score is not None]
     apps.sort(key=lambda a: (a.final_score or -1, a.screening_score or -1), reverse=True)
@@ -90,7 +94,7 @@ def application_detail(application_id: uuid.UUID, db: Session = Depends(get_db),
         anonymized_cv=app.cv.anonymized_text if app.cv else None,
         screening=ScreeningOut.model_validate(app.screening) if app.screening else None,
         interview_evaluation=app.interview.evaluation if app.interview else None,
-        interview_transcript=[InterviewMessageOut.model_validate(m) for m in app.interview.messages] if app.interview else [],
+        interview_transcript=[ScoredMessageOut.model_validate(m) for m in app.interview.messages] if app.interview else [],
         live_interview_at=app.live_interview_at,
         identity_visible_from=live_interview.identity_visible_from(app),
         identity=identity,

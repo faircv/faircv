@@ -4,6 +4,14 @@ import type {
 } from "./types";
 
 const API = "/api/v1";
+export const INTERVIEW_KEY = "faircv_interview"; // colloquio aperto, per ritrovarlo dopo il ricaricamento della pagina
+export const SUSPENDED_EVENT = "faircv:suspended"; // il backend ha risposto che il recruiter e' sospeso
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
 
 export function getToken(): string | null {
   return localStorage.getItem("faircv_token");
@@ -15,6 +23,7 @@ export function setSession(t: TokenOut | null) {
   } else {
     localStorage.removeItem("faircv_token");
     localStorage.removeItem("faircv_user");
+    localStorage.removeItem(INTERVIEW_KEY);
   }
 }
 export function getUser(): User | null {
@@ -30,7 +39,9 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(API + path, { ...init, headers });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(typeof body.detail === "string" ? body.detail : `Errore ${res.status}`);
+    const detail = typeof body.detail === "string" ? body.detail : `Errore ${res.status}`;
+    if (res.status === 403 && detail.startsWith("Account sospeso")) window.dispatchEvent(new Event(SUSPENDED_EVENT));
+    throw new ApiError(detail, res.status);
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }
